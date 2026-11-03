@@ -240,7 +240,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         repeatItem.isEnabled = false
         submenu.addItem(repeatItem)
         
-        let soundItem = NSMenuItem(title: "Sound: \(alarm.soundType.displayName)", action: nil, keyEquivalent: "")
+        let soundItem = NSMenuItem(title: "Sound: \(alarm.effectiveSoundDisplayName)", action: nil, keyEquivalent: "")
         soundItem.isEnabled = false
         submenu.addItem(soundItem)
         

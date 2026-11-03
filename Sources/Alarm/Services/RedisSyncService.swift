@@ -33,6 +33,8 @@ public final class RedisSyncService: ObservableObject {
     public let deviceId: String
     private let settingsKey = "com.alarm.syncSettings"
     private let deviceIdKey = "com.alarm.syncDeviceId"
+    private let settingsFileURL: URL
+    private let deviceIdFileURL: URL
     
     private var subscriberConnection: NWConnection?
     private var isSubscribed: Bool = false
@@ -110,19 +112,35 @@ public final class RedisSyncService: ObservableObject {
     public var serverUseTLS: Bool { connectionConfig.useTLS }
     
     private init() {
-        // Load device ID
-        if let savedId = UserDefaults.standard.string(forKey: deviceIdKey) {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("com.alarm.macapp", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        self.settingsFileURL = dir.appendingPathComponent("sync_settings.json")
+        self.deviceIdFileURL = dir.appendingPathComponent("device_id.txt")
+        
+        // Load device ID (file-backed first, fallback to UserDefaults)
+        if let fileId = try? String(contentsOf: deviceIdFileURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+           !fileId.isEmpty {
+            self.deviceId = fileId
+            UserDefaults.standard.set(fileId, forKey: deviceIdKey)
+        } else if let savedId = UserDefaults.standard.string(forKey: deviceIdKey), !savedId.isEmpty {
             self.deviceId = savedId
+            try? savedId.write(to: deviceIdFileURL, atomically: true, encoding: .utf8)
         } else {
             let newId = UUID().uuidString
             UserDefaults.standard.set(newId, forKey: deviceIdKey)
+            try? newId.write(to: deviceIdFileURL, atomically: true, encoding: .utf8)
             self.deviceId = newId
         }
         
-        // Load user settings
-        if let data = UserDefaults.standard.data(forKey: settingsKey),
-           let decoded = try? JSONDecoder().decode(SyncSettings.self, from: data) {
+        // Load user settings (file-backed first, fallback to UserDefaults)
+        if let fileData = try? Data(contentsOf: settingsFileURL),
+           let decoded = try? JSONDecoder().decode(SyncSettings.self, from: fileData) {
             self.settings = decoded
+        } else if let data = UserDefaults.standard.data(forKey: settingsKey),
+                  let decoded = try? JSONDecoder().decode(SyncSettings.self, from: data) {
+            self.settings = decoded
+            try? data.write(to: settingsFileURL, options: .atomic)
         } else {
             self.settings = SyncSettings()
         }
@@ -144,6 +162,7 @@ public final class RedisSyncService: ObservableObject {
         self.settings = newSettings
         if let encoded = try? JSONEncoder().encode(newSettings) {
             UserDefaults.standard.set(encoded, forKey: settingsKey)
+            try? encoded.write(to: settingsFileURL, options: .atomic)
         }
         
         if !newSettings.isEnabled {

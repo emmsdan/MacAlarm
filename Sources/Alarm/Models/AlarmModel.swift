@@ -5,8 +5,15 @@ public enum SoundType: String, Codable, CaseIterable, Identifiable, Sendable {
     case twinBell = "twin_bell"
     case emergencySiren = "emergency_siren"
     case harmoniousWake = "harmonious_wake"
+    case customAudio = "custom_audio"
     
     public var id: String { rawValue }
+    
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? SoundType.digitalBeep.rawValue
+        self = SoundType(rawValue: raw) ?? .digitalBeep
+    }
     
     public var displayName: String {
         switch self {
@@ -14,6 +21,7 @@ public enum SoundType: String, Codable, CaseIterable, Identifiable, Sendable {
         case .twinBell: return "Mechanical Twin-Bell"
         case .emergencySiren: return "Emergency Red Siren"
         case .harmoniousWake: return "Harmonious Marimba Chime"
+        case .customAudio: return "Custom Audio File"
         }
     }
     
@@ -23,6 +31,7 @@ public enum SoundType: String, Codable, CaseIterable, Identifiable, Sendable {
         case .twinBell: return "bell.badge.fill"
         case .emergencySiren: return "light.beacon.max.fill"
         case .harmoniousWake: return "music.note"
+        case .customAudio: return "music.quarternote.3"
         }
     }
     
@@ -32,6 +41,7 @@ public enum SoundType: String, Codable, CaseIterable, Identifiable, Sendable {
         case .twinBell: return "Resonant dual-frequency mechanical hammer bell strikes"
         case .emergencySiren: return "High-intensity oscillating siren with maximum psychoacoustic urgency"
         case .harmoniousWake: return "Uplifting warm major-chord resonance that builds momentum"
+        case .customAudio: return "Loops your custom audio file (MP3, WAV, M4A, AIFF, CAF)"
         }
     }
 }
@@ -42,6 +52,12 @@ public enum ChallengeType: String, Codable, CaseIterable, Identifiable, Sendable
     case mathChallenge = "math_challenge"
     
     public var id: String { rawValue }
+    
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ChallengeType.instantClick.rawValue
+        self = ChallengeType(rawValue: raw) ?? .instantClick
+    }
     
     public var displayName: String {
         switch self {
@@ -77,7 +93,12 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
     public var repeatDays: [Int] // 1 = Sunday, 2 = Monday, ..., 7 = Saturday. Empty = one-time.
     public var isEnabled: Bool
     public var soundType: SoundType
+    public var customSoundPath: String?
+    public var customSoundName: String?
     public var singVoiceEnabled: Bool
+    public var voiceIdentifier: String?
+    public var voiceRate: Float
+    public var voicePitch: Float
     public var volumeBlast: Bool
     public var challengeType: ChallengeType
     public var snoozeMinutes: Int
@@ -85,6 +106,30 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
     public var snoozeUntil: Date?
     public var lastTriggeredDate: Date?
     public var updatedAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case description
+        case hour
+        case minute
+        case repeatDays
+        case isEnabled
+        case soundType
+        case customSoundPath
+        case customSoundName
+        case singVoiceEnabled
+        case voiceIdentifier
+        case voiceRate
+        case voicePitch
+        case volumeBlast
+        case challengeType
+        case snoozeMinutes
+        case isSnoozed
+        case snoozeUntil
+        case lastTriggeredDate
+        case updatedAt
+    }
     
     public init(
         id: UUID = UUID(),
@@ -95,7 +140,12 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         repeatDays: [Int] = [],
         isEnabled: Bool = true,
         soundType: SoundType = .digitalBeep,
+        customSoundPath: String? = nil,
+        customSoundName: String? = nil,
         singVoiceEnabled: Bool = true,
+        voiceIdentifier: String? = nil,
+        voiceRate: Float = 0.50,
+        voicePitch: Float = 1.0,
         volumeBlast: Bool = true,
         challengeType: ChallengeType = .instantClick,
         snoozeMinutes: Int = 9,
@@ -112,7 +162,12 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         self.repeatDays = repeatDays
         self.isEnabled = isEnabled
         self.soundType = soundType
+        self.customSoundPath = customSoundPath
+        self.customSoundName = customSoundName
         self.singVoiceEnabled = singVoiceEnabled
+        self.voiceIdentifier = voiceIdentifier
+        self.voiceRate = voiceRate
+        self.voicePitch = voicePitch
         self.volumeBlast = volumeBlast
         self.challengeType = challengeType
         self.snoozeMinutes = snoozeMinutes
@@ -120,6 +175,43 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         self.snoozeUntil = snoozeUntil
         self.lastTriggeredDate = lastTriggeredDate
         self.updatedAt = updatedAt ?? Date()
+    }
+    
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? container.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        self.title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? "Alarm"
+        self.description = (try? container.decodeIfPresent(String.self, forKey: .description)) ?? ""
+        self.hour = (try? container.decodeIfPresent(Int.self, forKey: .hour)) ?? 7
+        self.minute = (try? container.decodeIfPresent(Int.self, forKey: .minute)) ?? 30
+        self.repeatDays = (try? container.decodeIfPresent([Int].self, forKey: .repeatDays)) ?? []
+        self.isEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .isEnabled)) ?? true
+        self.soundType = (try? container.decodeIfPresent(SoundType.self, forKey: .soundType)) ?? .digitalBeep
+        self.customSoundPath = try? container.decodeIfPresent(String.self, forKey: .customSoundPath)
+        self.customSoundName = try? container.decodeIfPresent(String.self, forKey: .customSoundName)
+        self.singVoiceEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .singVoiceEnabled)) ?? true
+        self.voiceIdentifier = try? container.decodeIfPresent(String.self, forKey: .voiceIdentifier)
+        self.voiceRate = (try? container.decodeIfPresent(Float.self, forKey: .voiceRate)) ?? 0.50
+        self.voicePitch = (try? container.decodeIfPresent(Float.self, forKey: .voicePitch)) ?? 1.0
+        self.volumeBlast = (try? container.decodeIfPresent(Bool.self, forKey: .volumeBlast)) ?? true
+        self.challengeType = (try? container.decodeIfPresent(ChallengeType.self, forKey: .challengeType)) ?? .instantClick
+        self.snoozeMinutes = (try? container.decodeIfPresent(Int.self, forKey: .snoozeMinutes)) ?? 9
+        self.isSnoozed = (try? container.decodeIfPresent(Bool.self, forKey: .isSnoozed)) ?? false
+        self.snoozeUntil = try? container.decodeIfPresent(Date.self, forKey: .snoozeUntil)
+        self.lastTriggeredDate = try? container.decodeIfPresent(Date.self, forKey: .lastTriggeredDate)
+        self.updatedAt = try? container.decodeIfPresent(Date.self, forKey: .updatedAt)
+    }
+    
+    public var effectiveSoundDisplayName: String {
+        if soundType == .customAudio {
+            if let name = customSoundName, !name.trimmingCharacters(in: .whitespaces).isEmpty {
+                return name
+            }
+            if let path = customSoundPath, !path.isEmpty {
+                return URL(fileURLWithPath: path).lastPathComponent
+            }
+        }
+        return soundType.displayName
     }
     
     public var safeUpdatedAt: Date {

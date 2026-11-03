@@ -2,6 +2,31 @@ import Foundation
 @preconcurrency import AVFoundation
 import AppKit
 
+public struct VoiceOption: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let language: String
+    public let regionLabel: String
+    public let gender: String // "Male", "Female", "Musical / Novelty"
+    public let isQualityEnhanced: Bool
+    
+    public var displayLabel: String {
+        let qualitySuffix = isQualityEnhanced ? " • Enhanced" : ""
+        return "\(name) — \(gender) (\(regionLabel)\(qualitySuffix))"
+    }
+}
+
+public struct CustomSoundFile: Identifiable, Equatable, Sendable {
+    public var id: String { path }
+    public let name: String
+    public let path: String
+    
+    public init(name: String, path: String) {
+        self.name = name
+        self.path = path
+    }
+}
+
 @MainActor
 public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     public static let shared = AudioEngine()
@@ -9,6 +34,7 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
     @Published public private(set) var isRinging: Bool = false
     @Published public private(set) var currentAudioLevel: Float = 0.0
     @Published public private(set) var spectrumLevels: [CGFloat] = Array(repeating: 0.1, count: 20)
+    @Published public private(set) var customSounds: [CustomSoundFile] = []
     
     private var audioPlayer: AVAudioPlayer?
     private let speechSynthesizer = AVSpeechSynthesizer()
@@ -22,6 +48,166 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
     override private init() {
         super.init()
         speechSynthesizer.delegate = self
+        refreshCustomSounds()
+    }
+    
+    // MARK: - Custom Audio File Management
+    
+    public static var customSoundsDirectory: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("com.alarm.macapp/CustomSounds", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+    
+    public static let supportedAudioExtensions: Set<String> = [
+        "mp3", "wav", "m4a", "aac", "aiff", "aif", "caf", "flac", "mp4"
+    ]
+    
+    public func refreshCustomSounds() {
+        let dir = Self.customSoundsDirectory
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            self.customSounds = []
+            return
+        }
+        
+        let files = urls
+            .filter { Self.supportedAudioExtensions.contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+            .map { CustomSoundFile(name: $0.lastPathComponent, path: $0.path) }
+        self.customSounds = files
+    }
+    
+    @discardableResult
+    public func importCustomSound(from sourceURL: URL) throws -> CustomSoundFile {
+        let scoped = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if scoped {
+                sourceURL.stopAccessingSecurityScopedResource()
+            }
+        }
+        
+        // Verify that AVAudioPlayer can decode the audio file
+        _ = try AVAudioPlayer(contentsOf: sourceURL)
+        
+        let destDir = Self.customSoundsDirectory
+        let sanitizedName = sourceURL.lastPathComponent
+        let destURL = destDir.appendingPathComponent(sanitizedName)
+        
+        if sourceURL.standardizedFileURL != destURL.standardizedFileURL {
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: destURL)
+        }
+        
+        refreshCustomSounds()
+        return CustomSoundFile(name: destURL.lastPathComponent, path: destURL.path)
+    }
+    
+    // MARK: - Voice Discovery & Resolution
+    
+    private nonisolated static let knownMaleVoiceNames: Set<String> = [
+        "evan", "daniel", "jamie", "malcolm", "rishi", "fred", "ralph", "albert", "junior", "alex", "tom", "oliver", "aaron", "arthur", "gordon", "lee", "xander"
+    ]
+    
+    private nonisolated static let knownFemaleVoiceNames: Set<String> = [
+        "samantha", "agnes", "karen", "moira", "tessa", "isha", "sangeeta", "kathy", "victoria", "allison", "ava", "susan", "zoe", "fiona", "serena", "veena", "nicky"
+    ]
+    
+    private nonisolated static let noveltyVoiceNames: Set<String> = [
+        "bad news", "bahh", "bells", "boing", "bubbles", "cellos", "wobble", "good news", "jester", "organ", "superstar", "trinoids", "whisper", "zarvox"
+    ]
+    
+    public nonisolated static func availableVoiceOptions() -> [VoiceOption] {
+        let voices = AVSpeechSynthesisVoice.speechVoices()
+        var options: [VoiceOption] = []
+        
+        for voice in voices where voice.language.lowercased().hasPrefix("en") {
+            let lowerName = voice.name.lowercased()
+            let genderLabel: String
+            if noveltyVoiceNames.contains(lowerName) {
+                genderLabel = "Musical / Novelty"
+            } else if voice.gender == .male || knownMaleVoiceNames.contains(lowerName) {
+                genderLabel = "Male"
+            } else if voice.gender == .female || knownFemaleVoiceNames.contains(lowerName) {
+                genderLabel = "Female"
+            } else {
+                genderLabel = "Natural"
+            }
+            
+            let region = friendlyRegionLabel(for: voice.language)
+            let isEnhanced = voice.quality.rawValue >= AVSpeechSynthesisVoiceQuality.enhanced.rawValue
+            options.append(
+                VoiceOption(
+                    id: voice.identifier,
+                    name: voice.name,
+                    language: voice.language,
+                    regionLabel: region,
+                    gender: genderLabel,
+                    isQualityEnhanced: isEnhanced
+                )
+            )
+        }
+        
+        // Sort so Male & Female natural voices come before Musical/Novelty, and US/UK come first
+        options.sort { a, b in
+            let aNovelty = (a.gender == "Musical / Novelty")
+            let bNovelty = (b.gender == "Musical / Novelty")
+            if aNovelty != bNovelty {
+                return !aNovelty
+            }
+            if a.isQualityEnhanced != b.isQualityEnhanced {
+                return a.isQualityEnhanced
+            }
+            let aUS = a.language == "en-US"
+            let bUS = b.language == "en-US"
+            if aUS != bUS {
+                return aUS
+            }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+        
+        return options
+    }
+    
+    private nonisolated static func friendlyRegionLabel(for language: String) -> String {
+        switch language {
+        case "en-US": return "US"
+        case "en-GB": return "UK"
+        case "en-AU": return "Australia"
+        case "en-IE": return "Ireland"
+        case "en-IN": return "India"
+        case "en-ZA": return "South Africa"
+        default: return language
+        }
+    }
+    
+    public nonisolated static func resolveVoice(identifier: String?) -> AVSpeechSynthesisVoice? {
+        if let id = identifier, !id.trimmingCharacters(in: .whitespaces).isEmpty {
+            if let exact = AVSpeechSynthesisVoice(identifier: id) {
+                return exact
+            }
+            let lower = id.lowercased()
+            let all = AVSpeechSynthesisVoice.speechVoices()
+            if lower == "male" || lower == "preset:male" {
+                if let male = all.first(where: { $0.language.hasPrefix("en") && ($0.gender == .male || knownMaleVoiceNames.contains($0.name.lowercased())) }) {
+                    return male
+                }
+            } else if lower == "female" || lower == "preset:female" {
+                if let female = all.first(where: { $0.language.hasPrefix("en") && ($0.gender == .female || knownFemaleVoiceNames.contains($0.name.lowercased())) }) {
+                    return female
+                }
+            }
+            if let byName = all.first(where: { $0.name.lowercased() == lower }) {
+                return byName
+            }
+        }
+        return AVSpeechSynthesisVoice(language: "en-US")
     }
     
     // MARK: - Volume Management
@@ -68,7 +254,7 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
         }
         
         // 2. Play Alarm Sound Loop
-        playTone(soundType: alarm.soundType)
+        playTone(soundType: alarm.soundType, customSoundPath: alarm.customSoundPath)
         
         // 3. Start "Singing" / Voice Announcements
         if alarm.singVoiceEnabled {
@@ -108,12 +294,12 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
     
     // MARK: - Audio Tone Playback
     
-    public func previewSound(_ soundType: SoundType) {
+    public func previewSound(_ soundType: SoundType, customSoundPath: String? = nil) {
         stopRinging()
-        playTone(soundType: soundType, preview: true)
+        playTone(soundType: soundType, customSoundPath: customSoundPath, preview: true)
         startMetering()
         
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
             Task { @MainActor in
                 if self?.activeAlarm == nil {
                     self?.stopRinging()
@@ -122,22 +308,48 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
         }
     }
     
-    public func previewVoice(text: String) {
+    public func previewVoice(
+        text: String,
+        voiceIdentifier: String? = nil,
+        rate: Float = 0.50,
+        pitch: Float = 1.0
+    ) {
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
-        let msg = text.trimmingCharacters(in: .whitespaces).isEmpty ? "Alarm announcement preview! Wake up and start your day!" : text
+        let currentTimeStr = Self.currentSpokenTimeString(for: Date())
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let body = trimmed.isEmpty ? "Wake up and start your day!" : trimmed
+        let msg = "Alarm ringing! Time is \(currentTimeStr). \(body)"
         let utterance = AVSpeechUtterance(string: msg)
-        utterance.rate = 0.50
-        utterance.pitchMultiplier = 1.15
+        utterance.rate = min(0.70, max(0.30, rate))
+        utterance.pitchMultiplier = min(1.50, max(0.50, pitch))
         utterance.volume = 1.0
-        if let voice = AVSpeechSynthesisVoice(language: "en-US") {
+        if let voice = Self.resolveVoice(identifier: voiceIdentifier) {
             utterance.voice = voice
         }
         speechSynthesizer.speak(utterance)
     }
     
-    private func playTone(soundType: SoundType, preview: Bool = false) {
+    private func playTone(soundType: SoundType, customSoundPath: String? = nil, preview: Bool = false) {
+        if soundType == .customAudio,
+           let customPath = customSoundPath,
+           !customPath.isEmpty,
+           FileManager.default.fileExists(atPath: customPath) {
+            do {
+                let fileURL = URL(fileURLWithPath: customPath)
+                audioPlayer = try AVAudioPlayer(contentsOf: fileURL)
+                audioPlayer?.isMeteringEnabled = true
+                audioPlayer?.numberOfLoops = preview ? 0 : -1
+                audioPlayer?.volume = 1.0
+                audioPlayer?.prepareToPlay()
+                audioPlayer?.play()
+                return
+            } catch {
+                print("Failed to play custom audio at \(customPath), falling back to built-in tone: \(error)")
+            }
+        }
+        
         guard let data = WaveformGenerator.generateWav(for: soundType) else { return }
         do {
             audioPlayer = try AVAudioPlayer(data: data)
@@ -153,6 +365,30 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
     
     // MARK: - "Singing" Engine (Voice Announcements)
     
+    public nonisolated static func currentSpokenTimeString(for date: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        return formatter.string(from: date)
+    }
+    
+    public nonisolated static func buildAnnouncementMessage(
+        for alarm: AlarmItem,
+        cycleCount: Int,
+        currentDate: Date = Date()
+    ) -> String {
+        let timeString = currentSpokenTimeString(for: currentDate)
+        let title = alarm.title.isEmpty ? "Wake Up!" : alarm.title
+        let desc = alarm.description.isEmpty ? "It is time to rise and start your day!" : alarm.description
+        
+        if cycleCount == 1 {
+            return "Alarm ringing! Time is \(timeString). \(title). \(desc)."
+        } else if cycleCount % 2 == 0 {
+            return "Attention! Time is \(timeString). \(title). \(desc). Wake up right now!"
+        } else {
+            return "Alarm! It is \(timeString). \(desc)."
+        }
+    }
+    
     private func scheduleSingingAnnouncements(for alarm: AlarmItem) {
         // Initial speech after 1.2 seconds of ringing
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
@@ -162,7 +398,7 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
             }
         }
         
-        // Repeat speech every 10 seconds
+        // Repeat speech every 9 seconds
         speechTimer = Timer.scheduledTimer(withTimeInterval: 9.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self = self, self.isRinging else { return }
@@ -176,26 +412,18 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
         
         speechCycleCount += 1
         
-        let timeString = alarm.formattedTime
-        let title = alarm.title.isEmpty ? "Wake Up!" : alarm.title
-        let desc = alarm.description.isEmpty ? "It is time to rise and start your day!" : alarm.description
-        
-        let message: String
-        if speechCycleCount == 1 {
-            message = "Alarm ringing! Time is \(timeString). \(title). \(desc)."
-        } else if speechCycleCount % 2 == 0 {
-            message = "Attention! \(title). \(desc). Wake up right now!"
-        } else {
-            message = "Alarm! It is \(timeString). \(desc)."
-        }
+        let message = Self.buildAnnouncementMessage(
+            for: alarm,
+            cycleCount: speechCycleCount,
+            currentDate: Date()
+        )
         
         let utterance = AVSpeechUtterance(string: message)
-        utterance.rate = 0.50
-        utterance.pitchMultiplier = 1.15
+        utterance.rate = min(0.70, max(0.30, alarm.voiceRate))
+        utterance.pitchMultiplier = min(1.50, max(0.50, alarm.voicePitch))
         utterance.volume = 1.0
         
-        // Prefer enhanced voice if available
-        if let voice = AVSpeechSynthesisVoice(language: "en-US") {
+        if let voice = Self.resolveVoice(identifier: alarm.voiceIdentifier) {
             utterance.voice = voice
         }
         
@@ -248,7 +476,7 @@ public struct WaveformGenerator: Sendable {
         let duration: Double
         
         switch soundType {
-        case .digitalBeep:
+        case .digitalBeep, .customAudio:
             duration = 1.2
         case .twinBell:
             duration = 1.5
@@ -262,7 +490,7 @@ public struct WaveformGenerator: Sendable {
         var samples = [Int16](repeating: 0, count: totalSamples)
         
         switch soundType {
-        case .digitalBeep:
+        case .digitalBeep, .customAudio:
             // 4 fast burst beeps: 0.08s on, 0.04s off, 0.08s on, 0.04s off, etc.
             let beepLen = Int(sampleRate * 0.08)
             let pauseLen = Int(sampleRate * 0.04)

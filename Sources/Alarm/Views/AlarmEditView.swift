@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 public struct AlarmEditView: View {
     @Environment(\.dismiss) private var dismiss
@@ -11,10 +13,18 @@ public struct AlarmEditView: View {
     @State private var selectedDate: Date = Date()
     @State private var repeatDays: Set<Int> = []
     @State private var soundType: SoundType = .digitalBeep
+    @State private var customSoundPath: String = ""
+    @State private var customSoundName: String = ""
+    @State private var customAudioError: String? = nil
     @State private var singVoiceEnabled: Bool = true
+    @State private var voiceIdentifier: String = ""
+    @State private var voiceGenderFilter: String = "All"
+    @State private var voiceRate: Float = 0.50
+    @State private var voicePitch: Float = 1.0
     @State private var volumeBlast: Bool = true
     @State private var challengeType: ChallengeType = .instantClick
     @State private var snoozeMinutes: Int = 9
+    @State private var availableVoices: [VoiceOption] = AudioEngine.availableVoiceOptions()
     
     @ObservedObject private var audioEngine = AudioEngine.shared
     
@@ -284,16 +294,43 @@ public struct AlarmEditView: View {
         )
     }
     
+    private var filteredVoices: [VoiceOption] {
+        switch voiceGenderFilter {
+        case "Male":
+            let m = availableVoices.filter { $0.gender == "Male" }
+            return m.isEmpty ? availableVoices : m
+        case "Female":
+            let f = availableVoices.filter { $0.gender == "Female" }
+            return f.isEmpty ? availableVoices : f
+        case "Musical":
+            let n = availableVoices.filter { $0.gender == "Musical / Novelty" }
+            return n.isEmpty ? availableVoices : n
+        default:
+            return availableVoices
+        }
+    }
+    
     private var soundAndVoiceSection: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Audio & Singing Engine")
                 .font(.headline)
             
-            // Sound Type Picker
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Ringtone Sound")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
+            // Sound Type Picker & Custom Audio
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Ringtone Sound")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button(action: {
+                        chooseCustomAudioFile()
+                    }) {
+                        Label("Add Custom Audio...", systemImage: "folder.badge.plus")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
                 
                 HStack(spacing: 12) {
                     Picker("", selection: $soundType) {
@@ -304,23 +341,101 @@ public struct AlarmEditView: View {
                     .pickerStyle(.menu)
                     
                     Button(action: {
-                        audioEngine.previewSound(soundType)
+                        audioEngine.previewSound(
+                            soundType,
+                            customSoundPath: customSoundPath.isEmpty ? nil : customSoundPath
+                        )
                     }) {
                         Label("Preview", systemImage: "play.fill")
                     }
                     .buttonStyle(.bordered)
                 }
+                
+                if soundType == .customAudio {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !audioEngine.customSounds.isEmpty {
+                            HStack(spacing: 8) {
+                                Text("Saved Audio:")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Picker("", selection: Binding(
+                                    get: { customSoundPath },
+                                    set: { newPath in
+                                        customSoundPath = newPath
+                                        if let match = audioEngine.customSounds.first(where: { $0.path == newPath }) {
+                                            customSoundName = match.name
+                                        } else {
+                                            customSoundName = URL(fileURLWithPath: newPath).lastPathComponent
+                                        }
+                                    }
+                                )) {
+                                    if customSoundPath.isEmpty {
+                                        Text("Select a file...").tag("")
+                                    }
+                                    ForEach(audioEngine.customSounds) { file in
+                                        Text(file.name).tag(file.path)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                
+                                Button("Browse...") {
+                                    chooseCustomAudioFile()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        } else {
+                            HStack(spacing: 10) {
+                                Image(systemName: "music.quarternote.3")
+                                    .foregroundColor(.red)
+                                Text(customSoundName.isEmpty ? "No custom audio file selected yet" : customSoundName)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(customSoundName.isEmpty ? .secondary : .primary)
+                                Spacer()
+                                Button("Choose Audio File...") {
+                                    chooseCustomAudioFile()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.red)
+                                .controlSize(.small)
+                            }
+                        }
+                        
+                        if !customSoundName.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundColor(.green)
+                                    .font(.caption)
+                                Text("Active file: \(customSoundName)")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        
+                        if let err = customAudioError {
+                            Text(err)
+                                .font(.caption)
+                                .foregroundColor(.red)
+                        }
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Color(NSColor.windowBackgroundColor).opacity(0.6))
+                    )
+                }
             }
             
             Divider()
             
-            // Sing Description Switch
-            VStack(alignment: .leading, spacing: 8) {
+            // Sing Description Switch & Customizable Voice Controls
+            VStack(alignment: .leading, spacing: 12) {
                 Toggle(isOn: $singVoiceEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Sing / Announce Description Aloud")
                             .font(.body.weight(.medium))
-                        Text("Repeatedly speaks the alarm title and description loudly through voice synthesis")
+                        Text("Reads out the current time, alarm title, and description using your chosen voice")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -328,12 +443,97 @@ public struct AlarmEditView: View {
                 .toggleStyle(.switch)
                 
                 if singVoiceEnabled {
-                    Button(action: {
-                        audioEngine.previewVoice(text: description.isEmpty ? title : description)
-                    }) {
-                        Label("Preview Spoken Voice", systemImage: "waveform.badge.mic")
+                    VStack(alignment: .leading, spacing: 12) {
+                        // Voice Category Filter (All / Male / Female / Musical)
+                        HStack {
+                            Text("Voice Style")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Picker("", selection: $voiceGenderFilter) {
+                                Text("All").tag("All")
+                                Text("Male").tag("Male")
+                                Text("Female").tag("Female")
+                                Text("Musical").tag("Musical")
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 260)
+                            .onChange(of: voiceGenderFilter) { _, _ in
+                                let currentList = filteredVoices
+                                if !currentList.contains(where: { $0.id == voiceIdentifier }),
+                                   let first = currentList.first {
+                                    voiceIdentifier = first.id
+                                }
+                            }
+                        }
+                        
+                        // Specific Voice Picker
+                        HStack(spacing: 8) {
+                            Text("Speaker Voice")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Picker("", selection: $voiceIdentifier) {
+                                Text("System Default (Natural)").tag("")
+                                ForEach(filteredVoices) { voice in
+                                    Text(voice.displayLabel).tag(voice.id)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                        }
+                        
+                        // Pitch & Speed Sliders
+                        HStack(spacing: 16) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text("Pitch")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Text(String(format: "%.2fx", voicePitch))
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundColor(.secondary)
+                                }
+                                Slider(value: $voicePitch, in: 0.75...1.35, step: 0.05)
+                            }
+                            
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text("Speed")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Text(String(format: "%.2fx", voiceRate))
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundColor(.secondary)
+                                }
+                                Slider(value: $voiceRate, in: 0.35...0.65, step: 0.02)
+                            }
+                            
+                            Button("Reset") {
+                                voicePitch = 1.0
+                                voiceRate = 0.50
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                        }
+                        
+                        Button(action: {
+                            audioEngine.previewVoice(
+                                text: description.isEmpty ? title : description,
+                                voiceIdentifier: voiceIdentifier.isEmpty ? nil : voiceIdentifier,
+                                rate: voiceRate,
+                                pitch: voicePitch
+                            )
+                        }) {
+                            Label("Preview Spoken Voice", systemImage: "waveform.badge.mic")
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Color(NSColor.windowBackgroundColor).opacity(0.6))
+                    )
                 }
             }
             
@@ -356,6 +556,28 @@ public struct AlarmEditView: View {
             RoundedRectangle(cornerRadius: 16)
                 .fill(Color(NSColor.controlBackgroundColor))
         )
+    }
+    
+    private func chooseCustomAudioFile() {
+        customAudioError = nil
+        let panel = NSOpenPanel()
+        panel.title = "Choose Custom Alarm Audio"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
+        
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                let imported = try audioEngine.importCustomSound(from: url)
+                self.customSoundPath = imported.path
+                self.customSoundName = imported.name
+                self.soundType = .customAudio
+                audioEngine.previewSound(.customAudio, customSoundPath: imported.path)
+            } catch {
+                self.customAudioError = "Could not load audio file: \(error.localizedDescription)"
+            }
+        }
     }
     
     private var challengeAndSnoozeSection: some View {
@@ -408,11 +630,19 @@ public struct AlarmEditView: View {
     // MARK: - Save Logic
     
     private func setupInitialValues() {
+        audioEngine.refreshCustomSounds()
+        availableVoices = AudioEngine.availableVoiceOptions()
+        
         if let alarm = alarmToEdit {
             title = alarm.title
             description = alarm.description
             soundType = alarm.soundType
+            customSoundPath = alarm.customSoundPath ?? ""
+            customSoundName = alarm.customSoundName ?? (alarm.customSoundPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")
             singVoiceEnabled = alarm.singVoiceEnabled
+            voiceIdentifier = alarm.voiceIdentifier ?? ""
+            voiceRate = alarm.voiceRate
+            voicePitch = alarm.voicePitch
             volumeBlast = alarm.volumeBlast
             challengeType = alarm.challengeType
             snoozeMinutes = alarm.snoozeMinutes
@@ -427,6 +657,10 @@ public struct AlarmEditView: View {
         } else {
             // Default 15 minutes in the future for quick testing
             selectedDate = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date()
+            if let firstCustom = audioEngine.customSounds.first {
+                customSoundPath = firstCustom.path
+                customSoundName = firstCustom.name
+            }
         }
     }
     
@@ -436,6 +670,7 @@ public struct AlarmEditView: View {
         let minute = calendar.component(.minute, from: selectedDate)
         
         let finalTitle = title.trimmingCharacters(in: .whitespaces).isEmpty ? "Alarm" : title.trimmingCharacters(in: .whitespaces)
+        let resolvedSoundType: SoundType = (soundType == .customAudio && customSoundPath.isEmpty) ? .digitalBeep : soundType
         
         let newAlarm = AlarmItem(
             id: alarmToEdit?.id ?? UUID(),
@@ -445,8 +680,13 @@ public struct AlarmEditView: View {
             minute: minute,
             repeatDays: Array(repeatDays).sorted(),
             isEnabled: true,
-            soundType: soundType,
+            soundType: resolvedSoundType,
+            customSoundPath: resolvedSoundType == .customAudio ? customSoundPath : nil,
+            customSoundName: resolvedSoundType == .customAudio ? customSoundName : nil,
             singVoiceEnabled: singVoiceEnabled,
+            voiceIdentifier: voiceIdentifier.isEmpty ? nil : voiceIdentifier,
+            voiceRate: voiceRate,
+            voicePitch: voicePitch,
             volumeBlast: volumeBlast,
             challengeType: challengeType,
             snoozeMinutes: snoozeMinutes

@@ -1,6 +1,13 @@
 import Foundation
 import Combine
 
+private struct LossyDecodableAlarm: Decodable {
+    let alarm: AlarmItem?
+    init(from decoder: Decoder) throws {
+        self.alarm = try? AlarmItem(from: decoder)
+    }
+}
+
 @MainActor
 public final class AlarmStore: ObservableObject {
     public static let shared = AlarmStore()
@@ -10,16 +17,30 @@ public final class AlarmStore: ObservableObject {
     @Published public var currentTime: Date = Date()
     
     private var timer: Timer?
+    private let storageDir: URL
     private let saveFileURL: URL
+    private let backupFileURL: URL
     private let deletedFileURL: URL
+    private let isDefaultStorage: Bool
+    private let enableCloudSync: Bool
+    private let userDefaultsBackupKey = "com.alarm.macapp.alarmsBackup"
     public private(set) var deletedAlarmIds: [String: TimeInterval] = [:]
     
-    public init() {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("com.alarm.macapp", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        self.saveFileURL = dir.appendingPathComponent("alarms.json")
-        self.deletedFileURL = dir.appendingPathComponent("deleted_alarms.json")
+    public init(storageDirectory: URL? = nil, enableCloudSync: Bool = true) {
+        if let customDir = storageDirectory {
+            self.storageDir = customDir
+            self.isDefaultStorage = false
+            self.enableCloudSync = enableCloudSync
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            self.storageDir = appSupport.appendingPathComponent("com.alarm.macapp", isDirectory: true)
+            self.isDefaultStorage = true
+            self.enableCloudSync = enableCloudSync
+        }
+        try? FileManager.default.createDirectory(at: self.storageDir, withIntermediateDirectories: true)
+        self.saveFileURL = self.storageDir.appendingPathComponent("alarms.json")
+        self.backupFileURL = self.storageDir.appendingPathComponent("alarms.backup.json")
+        self.deletedFileURL = self.storageDir.appendingPathComponent("deleted_alarms.json")
         
         loadDeletedAlarms()
         loadAlarms()
@@ -132,7 +153,9 @@ public final class AlarmStore: ObservableObject {
             updated.updatedAt = Date()
             alarms[idx] = updated
             saveAlarms()
-            RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .remoteDismiss, triggeredAlarm: updated)
+            if enableCloudSync {
+                RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .remoteDismiss, triggeredAlarm: updated)
+            }
         }
         
         self.currentlyRingingAlarm = nil
@@ -155,7 +178,9 @@ public final class AlarmStore: ObservableObject {
             updated.updatedAt = Date()
             alarms[idx] = updated
             saveAlarms()
-            RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .remoteSnooze, triggeredAlarm: updated)
+            if enableCloudSync {
+                RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .remoteSnooze, triggeredAlarm: updated)
+            }
         }
         
         self.currentlyRingingAlarm = nil
@@ -172,7 +197,9 @@ public final class AlarmStore: ObservableObject {
         alarms.append(updated)
         sortAlarms()
         saveAlarms()
-        RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .upsertAlarm, triggeredAlarm: updated)
+        if enableCloudSync {
+            RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .upsertAlarm, triggeredAlarm: updated)
+        }
     }
     
     public func updateAlarm(_ alarm: AlarmItem) {
@@ -182,7 +209,9 @@ public final class AlarmStore: ObservableObject {
             alarms[idx] = updated
             sortAlarms()
             saveAlarms()
-            RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .upsertAlarm, triggeredAlarm: updated)
+            if enableCloudSync {
+                RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .upsertAlarm, triggeredAlarm: updated)
+            }
         }
     }
     
@@ -191,8 +220,10 @@ public final class AlarmStore: ObservableObject {
             alarms.removeAll { $0.id == id }
             deletedAlarmIds[id.uuidString] = Date().timeIntervalSince1970
             saveDeletedAlarms()
-            saveAlarms()
-            RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .deleteAlarm, triggeredAlarm: target)
+            saveAlarms(allowEmptyBackupOverwrite: true)
+            if enableCloudSync {
+                RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .deleteAlarm, triggeredAlarm: target)
+            }
         }
     }
     
@@ -206,11 +237,14 @@ public final class AlarmStore: ObservableObject {
             alarms[idx].updatedAt = Date()
             let updated = alarms[idx]
             saveAlarms()
-            RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .upsertAlarm, triggeredAlarm: updated)
+            if enableCloudSync {
+                RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .upsertAlarm, triggeredAlarm: updated)
+            }
         }
     }
     
     public func syncAllToRemote() {
+        guard enableCloudSync else { return }
         RedisSyncService.shared.pushAlarmsToRedis(alarms, action: .syncAll)
     }
     
@@ -222,9 +256,11 @@ public final class AlarmStore: ObservableObject {
         remoteDeviceId: String? = nil,
         remoteDeletedIds: [String: TimeInterval]? = nil
     ) {
-        // Ignore loopback if sender is this device
+        // Ignore loopback if sender is this device, UNLESS local alarms were lost/empty and remote has alarms
         if let devId = remoteDeviceId, devId == RedisSyncService.shared.deviceId {
-            return
+            if !alarms.isEmpty || remoteAlarms.isEmpty {
+                return
+            }
         }
         
         // 1. Merge tombstones
@@ -294,7 +330,7 @@ public final class AlarmStore: ObservableObject {
         }
         
         // 5. If local had newer changes, push the complete merged set to Redis so remote catches up
-        if hasLocalAhead {
+        if hasLocalAhead && enableCloudSync {
             RedisSyncService.shared.pushAlarmsToRedis(self.alarms, action: .syncAll)
         }
     }
@@ -347,20 +383,80 @@ public final class AlarmStore: ObservableObject {
     
     // MARK: - Persistence
     
+    public static func decodeAlarmsResiliently(from data: Data) -> [AlarmItem]? {
+        let decoder = JSONDecoder()
+        if let strict = try? decoder.decode([AlarmItem].self, from: data) {
+            return strict
+        }
+        if let lossy = try? decoder.decode([LossyDecodableAlarm].self, from: data) {
+            let recovered = lossy.compactMap(\.alarm)
+            if !recovered.isEmpty || lossy.isEmpty {
+                return recovered
+            }
+        }
+        return nil
+    }
+    
     private func loadAlarms() {
+        var loadedAlarms: [AlarmItem]? = nil
+        var primaryFileExisted = false
+        var fallbackTimestamp = Date()
+        
         if FileManager.default.fileExists(atPath: saveFileURL.path) {
-            do {
-                let data = try Data(contentsOf: saveFileURL)
-                let decoded = try JSONDecoder().decode([AlarmItem].self, from: data)
-                self.alarms = decoded
-                sortAlarms()
-                return
-            } catch {
-                print("Failed to decode alarms: \(error)")
+            primaryFileExisted = true
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: saveFileURL.path),
+               let modDate = attrs[.modificationDate] as? Date {
+                fallbackTimestamp = modDate
+            }
+            if let data = try? Data(contentsOf: saveFileURL), !data.isEmpty {
+                if let decoded = Self.decodeAlarmsResiliently(from: data) {
+                    loadedAlarms = decoded
+                } else {
+                    // Preserve unreadable primary file for safety before trying backups
+                    let corruptedURL = storageDir.appendingPathComponent("alarms.corrupted.json")
+                    try? data.write(to: corruptedURL, options: .atomic)
+                }
             }
         }
         
-        // Defaults on first launch
+        // Try backup file or UserDefaults backup if primary failed or was unexpectedly wiped
+        if loadedAlarms == nil || (loadedAlarms?.isEmpty == true && hasUnaccountedBackupAlarms()) {
+            if let backup = readBackupAlarms(), !backup.isEmpty {
+                loadedAlarms = backup
+            }
+        }
+        
+        // Try legacy app support directories if still nil on default storage
+        if loadedAlarms == nil && isDefaultStorage {
+            if let migrated = loadFromLegacyLocations(), !migrated.isEmpty {
+                loadedAlarms = migrated
+            }
+        }
+        
+        if var resolved = loadedAlarms {
+            // Backfill updatedAt on legacy alarms so cloud sync / tombstones never treat them as Date.distantPast
+            var didBackfill = false
+            for i in resolved.indices {
+                if resolved[i].updatedAt == nil {
+                    resolved[i].updatedAt = fallbackTimestamp
+                    didBackfill = true
+                }
+            }
+            self.alarms = resolved
+            sortAlarms()
+            if didBackfill || !primaryFileExisted {
+                saveAlarms()
+            }
+            return
+        }
+        
+        // If primary file existed on disk and couldn't be decoded, do not overwrite it with defaults
+        if primaryFileExisted {
+            self.alarms = []
+            return
+        }
+        
+        // Defaults on first launch only
         self.alarms = [
             AlarmItem(
                 title: "Morning Wake Up",
@@ -393,10 +489,59 @@ public final class AlarmStore: ObservableObject {
         saveAlarms()
     }
     
-    public func saveAlarms() {
+    private func readBackupAlarms() -> [AlarmItem]? {
+        if FileManager.default.fileExists(atPath: backupFileURL.path),
+           let data = try? Data(contentsOf: backupFileURL),
+           let decoded = Self.decodeAlarmsResiliently(from: data),
+           !decoded.isEmpty {
+            return decoded.filter { deletedAlarmIds[$0.id.uuidString] == nil }
+        }
+        if isDefaultStorage,
+           let data = UserDefaults.standard.data(forKey: userDefaultsBackupKey),
+           let decoded = Self.decodeAlarmsResiliently(from: data),
+           !decoded.isEmpty {
+            return decoded.filter { deletedAlarmIds[$0.id.uuidString] == nil }
+        }
+        return nil
+    }
+    
+    private func hasUnaccountedBackupAlarms() -> Bool {
+        guard let backup = readBackupAlarms() else { return false }
+        return !backup.isEmpty
+    }
+    
+    private func loadFromLegacyLocations() -> [AlarmItem]? {
+        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let legacyFolders = [
+            "MacAlarm Now",
+            "MacAlarm",
+            "com.hexify.macalarmnow",
+            "com.hexify.realalarm"
+        ]
+        for folder in legacyFolders {
+            let candidate = appSupport.appendingPathComponent(folder, isDirectory: true).appendingPathComponent("alarms.json")
+            if FileManager.default.fileExists(atPath: candidate.path),
+               let data = try? Data(contentsOf: candidate),
+               let decoded = Self.decodeAlarmsResiliently(from: data),
+               !decoded.isEmpty {
+                return decoded
+            }
+        }
+        return nil
+    }
+    
+    public func saveAlarms(allowEmptyBackupOverwrite: Bool = false) {
         do {
             let data = try JSONEncoder().encode(alarms)
             try data.write(to: saveFileURL, options: .atomic)
+            if !alarms.isEmpty || allowEmptyBackupOverwrite {
+                try? data.write(to: backupFileURL, options: .atomic)
+                if isDefaultStorage {
+                    UserDefaults.standard.set(data, forKey: userDefaultsBackupKey)
+                }
+            }
         } catch {
             print("Failed to save alarms: \(error)")
         }

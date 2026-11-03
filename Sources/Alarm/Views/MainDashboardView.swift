@@ -345,7 +345,7 @@ public struct MainDashboardView: View {
                 
                 // Feature badges
                 HStack(spacing: 8) {
-                    Label(alarm.soundType.displayName, systemImage: alarm.soundType.iconName)
+                    Label(alarm.effectiveSoundDisplayName, systemImage: alarm.soundType.iconName)
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                     

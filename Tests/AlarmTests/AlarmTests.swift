@@ -6,6 +6,13 @@ import Testing
 @Suite("Alarm Synchronization and Menubar Tests")
 struct AlarmSyncTests {
     
+    private func makeIsolatedTestStore() -> (store: AlarmStore, directory: URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MacAlarmTests-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = AlarmStore(storageDirectory: dir, enableCloudSync: false)
+        return (store, dir)
+    }
+    
     @Test func testActiveDataKeyGeneration() {
         var settings = SyncSettings(isEnabled: true, email: "User.Name@Example.com")
         #expect(settings.activeDataKey == "macalarm:data:user_name_at_example_com:alarms")
@@ -43,7 +50,7 @@ struct AlarmSyncTests {
     }
     
     @Test func testBackwardCompatibleAlarmDecodingWithoutUpdatedAt() throws {
-        // Simulate legacy JSON that lacks updatedAt
+        // Simulate legacy JSON from an older app version lacking updatedAt, voice, and customSound fields
         let legacyJson = """
         {
             "id": "\(UUID().uuidString)",
@@ -66,10 +73,123 @@ struct AlarmSyncTests {
         #expect(decoded.title == "Legacy Alarm")
         #expect(decoded.updatedAt == nil)
         #expect(decoded.safeUpdatedAt == Date.distantPast)
+        #expect(decoded.voiceRate == 0.50)
+        #expect(decoded.voicePitch == 1.0)
+        #expect(decoded.customSoundPath == nil)
+    }
+    
+    @Test func testOldAlarmsPreservedAcrossAppUpdate() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MacAlarmUpgrade-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        
+        let oldId = UUID()
+        let v1Json = """
+        [
+            {
+                "id": "\(oldId.uuidString)",
+                "title": "User's Existing 6 AM Alarm",
+                "description": "Must not be deleted on app update",
+                "hour": 6,
+                "minute": 0,
+                "repeatDays": [2, 3, 4, 5, 6],
+                "isEnabled": true,
+                "soundType": "twin_bell",
+                "singVoiceEnabled": true,
+                "volumeBlast": true,
+                "challengeType": "math_challenge",
+                "snoozeMinutes": 5,
+                "isSnoozed": false
+            }
+        ]
+        """.data(using: .utf8)!
+        
+        try v1Json.write(to: dir.appendingPathComponent("alarms.json"), options: .atomic)
+        
+        let upgradedStore = AlarmStore(storageDirectory: dir, enableCloudSync: false)
+        #expect(upgradedStore.alarms.count == 1)
+        #expect(upgradedStore.alarms.first?.id == oldId)
+        #expect(upgradedStore.alarms.first?.title == "User's Existing 6 AM Alarm")
+        #expect(upgradedStore.alarms.first?.updatedAt != nil)
+    }
+    
+    @Test func testSpokenAnnouncementReadsCurrentTimeEvenAfterSnoozing() {
+        let alarm = AlarmItem(
+            title: "Morning Standup",
+            description: "Join the team call",
+            hour: 7,
+            minute: 30
+        )
+        
+        // Simulate snoozed trigger 9 minutes later at 7:39 AM
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 11
+        comps.day = 3
+        comps.hour = 7
+        comps.minute = 39
+        let snoozedTriggerDate = Calendar.current.date(from: comps)!
+        let expectedSpokenTime = AudioEngine.currentSpokenTimeString(for: snoozedTriggerDate)
+        
+        let cycle1Msg = AudioEngine.buildAnnouncementMessage(for: alarm, cycleCount: 1, currentDate: snoozedTriggerDate)
+        let cycle2Msg = AudioEngine.buildAnnouncementMessage(for: alarm, cycleCount: 2, currentDate: snoozedTriggerDate)
+        let cycle3Msg = AudioEngine.buildAnnouncementMessage(for: alarm, cycleCount: 3, currentDate: snoozedTriggerDate)
+        
+        #expect(cycle1Msg.contains(expectedSpokenTime))
+        #expect(!cycle1Msg.contains(alarm.formattedTime))
+        #expect(cycle2Msg.contains(expectedSpokenTime))
+        #expect(cycle3Msg.contains(expectedSpokenTime))
+    }
+    
+    @Test func testCustomizableVoiceOptionsAndPersistence() throws {
+        let voices = AudioEngine.availableVoiceOptions()
+        #expect(!voices.isEmpty)
+        
+        let maleVoice = AudioEngine.resolveVoice(identifier: "preset:male")
+        let femaleVoice = AudioEngine.resolveVoice(identifier: "preset:female")
+        #expect(maleVoice != nil)
+        #expect(femaleVoice != nil)
+        
+        let alarm = AlarmItem(
+            title: "Custom Voice Alarm",
+            hour: 8,
+            minute: 0,
+            singVoiceEnabled: true,
+            voiceIdentifier: maleVoice?.identifier,
+            voiceRate: 0.46,
+            voicePitch: 0.90
+        )
+        
+        let encoded = try JSONEncoder().encode(alarm)
+        let decoded = try JSONDecoder().decode(AlarmItem.self, from: encoded)
+        #expect(decoded.voiceIdentifier == maleVoice?.identifier)
+        #expect(abs(decoded.voiceRate - 0.46) < 0.001)
+        #expect(abs(decoded.voicePitch - 0.90) < 0.001)
+    }
+    
+    @Test func testCustomAudioRingerSupport() throws {
+        let alarm = AlarmItem(
+            title: "Custom Song Alarm",
+            hour: 9,
+            minute: 15,
+            soundType: .customAudio,
+            customSoundPath: "/tmp/my_wake_up_song.mp3",
+            customSoundName: "my_wake_up_song.mp3"
+        )
+        
+        #expect(alarm.effectiveSoundDisplayName == "my_wake_up_song.mp3")
+        
+        let encoded = try JSONEncoder().encode(alarm)
+        let decoded = try JSONDecoder().decode(AlarmItem.self, from: encoded)
+        #expect(decoded.soundType == .customAudio)
+        #expect(decoded.customSoundPath == "/tmp/my_wake_up_song.mp3")
+        #expect(decoded.customSoundName == "my_wake_up_song.mp3")
     }
     
     @Test func testRemoteMergeKeepsNewerRemoteUpdates() {
-        let store = AlarmStore()
+        let (store, dir) = makeIsolatedTestStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        
         let alarmId = UUID()
         let oldDate = Date().addingTimeInterval(-3600)
         let newDate = Date()
@@ -99,7 +219,9 @@ struct AlarmSyncTests {
     }
     
     @Test func testRemoteMergePreservesNewerLocalOfflineEdits() {
-        let store = AlarmStore()
+        let (store, dir) = makeIsolatedTestStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        
         let alarmId = UUID()
         let oldDate = Date().addingTimeInterval(-3600)
         let newDate = Date()
@@ -129,7 +251,9 @@ struct AlarmSyncTests {
     }
     
     @Test func testRemoteMergeAppliesTombstoneDeletions() {
-        let store = AlarmStore()
+        let (store, dir) = makeIsolatedTestStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        
         let deletedId = UUID()
         let creationDate = Date().addingTimeInterval(-7200)
         let deletionDate = Date().addingTimeInterval(-3600).timeIntervalSince1970
