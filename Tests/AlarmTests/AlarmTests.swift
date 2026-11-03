@@ -118,7 +118,8 @@ struct AlarmSyncTests {
             title: "Morning Standup",
             description: "Join the team call",
             hour: 7,
-            minute: 30
+            minute: 30,
+            sarcasticSnoozeEnabled: true
         )
         
         // Simulate snoozed trigger 9 minutes later at 7:39 AM
@@ -139,6 +140,33 @@ struct AlarmSyncTests {
         #expect(!cycle1Msg.contains(alarm.formattedTime))
         #expect(cycle2Msg.contains(expectedSpokenTime))
         #expect(cycle3Msg.contains(expectedSpokenTime))
+    }
+    
+    @Test func testSarcasticOverdueAnnouncementTemplates() {
+        #expect(!AnnouncementTemplates.sarcasticOverdueTemplates.isEmpty)
+        
+        let alarm = AlarmItem(
+            title: "Gym Session",
+            description: "Do 50 pushups",
+            hour: 7,
+            minute: 0,
+            snoozeCount: 2,
+            sarcasticSnoozeEnabled: true
+        )
+        
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 11
+        comps.day = 3
+        comps.hour = 7
+        comps.minute = 18
+        let overdueDate = Calendar.current.date(from: comps)!
+        
+        #expect(alarm.overdueMinutes(from: overdueDate) == 18)
+        
+        let msg = AudioEngine.buildAnnouncementMessage(for: alarm, cycleCount: 1, currentDate: overdueDate)
+        #expect(msg.contains("Gym Session"))
+        #expect(msg.contains("18"))
     }
     
     @Test func testCustomizableVoiceOptionsAndPersistence() throws {

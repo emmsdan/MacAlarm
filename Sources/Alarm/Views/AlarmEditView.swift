@@ -17,6 +17,7 @@ public struct AlarmEditView: View {
     @State private var customSoundName: String = ""
     @State private var customAudioError: String? = nil
     @State private var singVoiceEnabled: Bool = true
+    @State private var sarcasticSnoozeEnabled: Bool = true
     @State private var voiceIdentifier: String = ""
     @State private var voiceGenderFilter: String = "All"
     @State private var voiceRate: Float = 0.50
@@ -517,17 +518,51 @@ public struct AlarmEditView: View {
                             .font(.caption)
                         }
                         
-                        Button(action: {
-                            audioEngine.previewVoice(
-                                text: description.isEmpty ? title : description,
-                                voiceIdentifier: voiceIdentifier.isEmpty ? nil : voiceIdentifier,
-                                rate: voiceRate,
-                                pitch: voicePitch
-                            )
-                        }) {
-                            Label("Preview Spoken Voice", systemImage: "waveform.badge.mic")
+                        Divider()
+                        
+                        Toggle(isOn: $sarcasticSnoozeEnabled) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Sarcastic Overdue Callouts")
+                                    .font(.subheadline.weight(.medium))
+                                Text("When snoozed repeatedly or 5+ mins overdue, picks a random sarcastic roast to call out laziness")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
                         }
-                        .buttonStyle(.bordered)
+                        .toggleStyle(.switch)
+                        
+                        HStack(spacing: 10) {
+                            Button(action: {
+                                audioEngine.previewVoice(
+                                    text: description.isEmpty ? title : description,
+                                    voiceIdentifier: voiceIdentifier.isEmpty ? nil : voiceIdentifier,
+                                    rate: voiceRate,
+                                    pitch: voicePitch
+                                )
+                            }) {
+                                Label("Preview Spoken Voice", systemImage: "waveform.badge.mic")
+                            }
+                            .buttonStyle(.bordered)
+                            
+                            if sarcasticSnoozeEnabled {
+                                Button(action: {
+                                    let formatter = DateFormatter()
+                                    formatter.dateFormat = "h:mm a"
+                                    let schedStr = formatter.string(from: selectedDate)
+                                    audioEngine.previewSarcasticVoice(
+                                        title: title,
+                                        description: description,
+                                        scheduledTime: schedStr,
+                                        voiceIdentifier: voiceIdentifier.isEmpty ? nil : voiceIdentifier,
+                                        rate: voiceRate,
+                                        pitch: voicePitch
+                                    )
+                                }) {
+                                    Label("Preview Sarcastic Roast", systemImage: "flame.fill")
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
                     }
                     .padding(12)
                     .background(
@@ -640,6 +675,7 @@ public struct AlarmEditView: View {
             customSoundPath = alarm.customSoundPath ?? ""
             customSoundName = alarm.customSoundName ?? (alarm.customSoundPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")
             singVoiceEnabled = alarm.singVoiceEnabled
+            sarcasticSnoozeEnabled = alarm.sarcasticSnoozeEnabled
             voiceIdentifier = alarm.voiceIdentifier ?? ""
             voiceRate = alarm.voiceRate
             voicePitch = alarm.voicePitch
@@ -689,7 +725,9 @@ public struct AlarmEditView: View {
             voicePitch: voicePitch,
             volumeBlast: volumeBlast,
             challengeType: challengeType,
-            snoozeMinutes: snoozeMinutes
+            snoozeMinutes: snoozeMinutes,
+            snoozeCount: alarmToEdit?.snoozeCount ?? 0,
+            sarcasticSnoozeEnabled: sarcasticSnoozeEnabled
         )
         
         audioEngine.stopRinging()

@@ -17,24 +17,42 @@ public enum AnnouncementTemplates {
     
     // MARK: - Sarcastic Overdue Templates (Easy to update/extend)
     
-    public static let sarcasticOverdueTemplates: [String] = [
-        "Hmm, it is now {currentTime}. Your \"{title}\", {description}, is over {overdueMinutes} minutes overdue. Is this not a sign of laziness?",
-        
-        "Excuse me! Your \"{title}\" alarm was set for {scheduledTime}, and it is now {currentTime}. That is {overdueMinutes} minutes late. Are we conquering the day or just conquering the pillow?",
-        
-        "Well, well, well. {overdueMinutes} minutes past {scheduledTime} for \"{title}\". {description}. The snooze button deserves a raise for how hard you are working it.",
-        
-        "Reality check! It is {currentTime}. Your \"{title}\", {description}, is {overdueMinutes} minutes overdue. Success does not come from hiding under a blanket.",
-        
-        "Still in bed at {currentTime}? Your \"{title}\" was scheduled for {scheduledTime}—over {overdueMinutes} minutes ago! Even a sloth would have stretched by now.",
-        
-        "Breaking news at {currentTime}: \"{title}\" is now {overdueMinutes} minutes behind schedule. {description}. Please prove you have willpower and get up!",
-        
-        "Hmm, let us do the math. Scheduled for {scheduledTime}, current time {currentTime}. Your \"{title}\", {description}, is {overdueMinutes} minutes overdue. Laziness is calling, hang up the phone!",
-        
-        "Alert! You have kept \"{title}\" waiting for {overdueMinutes} minutes. {description}. Your future self is watching and shaking their head right now."
+     public static let sarcasticOverdueTemplates: [String] = {
+        guard let url = Bundle.main.url(
+            forResource: "sarcastic_overdue_templates",
+            withExtension: "json"
+        ) else {
+            print("❌ Alarm templates JSON file not found")
+            return [ "Hmm, it is {currentTime}. Your \"{title}\", {description}, was scheduled for {scheduledTime}. You are {overdueMinutes} minutes late. Is this productivity or a comedy show?",
+    "Your \"{title}\" is {overdueMinutes} minutes overdue. You have snoozed {snoozeCount} times. At this point, the snooze button deserves your job.",
+    "Excuse me, human. Your \"{title}\" was scheduled for {scheduledTime}. It is now {currentTime}. Are we doing the task or just admiring the notification?",
+    "Your \"{title}\" is still pending. {description}. You have snoozed {snoozeCount} times. Even your alarm is starting to feel ignored.",
+    "It is {currentTime}. Your \"{title}\" is {overdueMinutes} minutes overdue. You have hit snooze {snoozeCount} times. Is this a task or a long-term relationship?",
+    "Your \"{title}\" has been waiting since {scheduledTime}. It is now {currentTime}. {description}. Please stop treating your alarm like an optional suggestion.",
+    "Breaking news: Your \"{title}\" is {overdueMinutes} minutes late. You have snoozed {snoozeCount} times. The pillow has officially won the election.",
+    "Your \"{title}\" is overdue. {description}. You have snoozed {snoozeCount} times. At this point, you are not postponing a task, you are building a legacy.",
+    "Hmm, {currentTime} already? Your \"{title}\" was scheduled for {scheduledTime}. You are {overdueMinutes} minutes behind. Is your clock broken or your ambition?",
+    "Your \"{title}\" is still waiting. You have snoozed {snoozeCount} times. Your alarm is beginning to suspect this is personal.",
+    "Your \"{title}\" is {overdueMinutes} minutes overdue. {description}. Your snooze count is {snoozeCount}. This is no longer a reminder. It is a documentary.",
+    "Your \"{title}\" was scheduled for {scheduledTime}. It is now {currentTime}. You have snoozed {snoozeCount} times. Do you need a reminder or a legal representative?",
+    "Your \"{title}\" is overdue by {overdueMinutes} minutes. You have snoozed {snoozeCount} times. Your commitment to avoiding commitment is remarkable.",
+    "It is {currentTime}. Your \"{title}\" is still incomplete. {description}. You have snoozed {snoozeCount} times. Should I send the task a condolence message?",
+    "Your \"{title}\" is overdue. You have snoozed {snoozeCount} times. Even your future self is tired of this conversation."
     ]
-    
+        }
+
+        do {
+            let data = try Data(contentsOf: url)
+
+            return try JSONDecoder().decode(
+                [String].self,
+                from: data
+            )
+        } catch {
+            print("❌ Failed to load alarm templates: \(error)")
+            return []
+        }
+    }()
     // MARK: - Standard Announcement Templates
     
     public static let standardTemplates: [String] = [
@@ -84,3 +102,4 @@ public enum AnnouncementTemplates {
         )
     }
 }
+

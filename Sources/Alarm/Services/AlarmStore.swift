@@ -105,6 +105,7 @@ public final class AlarmStore: ObservableObject {
                 // Trigger!
                 var updated = alarm
                 updated.lastTriggeredDate = now
+                updated.snoozeCount = 0
                 if alarm.repeatDays.isEmpty {
                     // One-time alarm will be disabled when dismissed
                 }
@@ -146,6 +147,7 @@ public final class AlarmStore: ObservableObject {
             var updated = alarms[idx]
             updated.isSnoozed = false
             updated.snoozeUntil = nil
+            updated.snoozeCount = 0
             if updated.repeatDays.isEmpty {
                 // One-time alarm gets turned off after dismissal
                 updated.isEnabled = false
@@ -175,6 +177,7 @@ public final class AlarmStore: ObservableObject {
             var updated = alarms[idx]
             updated.isSnoozed = true
             updated.snoozeUntil = snoozeDate
+            updated.snoozeCount += 1
             updated.updatedAt = Date()
             alarms[idx] = updated
             saveAlarms()
@@ -233,6 +236,7 @@ public final class AlarmStore: ObservableObject {
             if !alarms[idx].isEnabled {
                 alarms[idx].isSnoozed = false
                 alarms[idx].snoozeUntil = nil
+                alarms[idx].snoozeCount = 0
             }
             alarms[idx].updatedAt = Date()
             let updated = alarms[idx]

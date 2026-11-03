@@ -104,6 +104,8 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
     public var snoozeMinutes: Int
     public var isSnoozed: Bool
     public var snoozeUntil: Date?
+    public var snoozeCount: Int
+    public var sarcasticSnoozeEnabled: Bool
     public var lastTriggeredDate: Date?
     public var updatedAt: Date?
     
@@ -127,6 +129,8 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         case snoozeMinutes
         case isSnoozed
         case snoozeUntil
+        case snoozeCount
+        case sarcasticSnoozeEnabled
         case lastTriggeredDate
         case updatedAt
     }
@@ -151,6 +155,8 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         snoozeMinutes: Int = 9,
         isSnoozed: Bool = false,
         snoozeUntil: Date? = nil,
+        snoozeCount: Int = 0,
+        sarcasticSnoozeEnabled: Bool = true,
         lastTriggeredDate: Date? = nil,
         updatedAt: Date? = Date()
     ) {
@@ -173,6 +179,8 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         self.snoozeMinutes = snoozeMinutes
         self.isSnoozed = isSnoozed
         self.snoozeUntil = snoozeUntil
+        self.snoozeCount = snoozeCount
+        self.sarcasticSnoozeEnabled = sarcasticSnoozeEnabled
         self.lastTriggeredDate = lastTriggeredDate
         self.updatedAt = updatedAt ?? Date()
     }
@@ -198,8 +206,23 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         self.snoozeMinutes = (try? container.decodeIfPresent(Int.self, forKey: .snoozeMinutes)) ?? 9
         self.isSnoozed = (try? container.decodeIfPresent(Bool.self, forKey: .isSnoozed)) ?? false
         self.snoozeUntil = try? container.decodeIfPresent(Date.self, forKey: .snoozeUntil)
+        self.snoozeCount = (try? container.decodeIfPresent(Int.self, forKey: .snoozeCount)) ?? 0
+        self.sarcasticSnoozeEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .sarcasticSnoozeEnabled)) ?? true
         self.lastTriggeredDate = try? container.decodeIfPresent(Date.self, forKey: .lastTriggeredDate)
         self.updatedAt = try? container.decodeIfPresent(Date.self, forKey: .updatedAt)
+    }
+    
+    public func overdueMinutes(from currentDate: Date = Date()) -> Int {
+        let calendar = Calendar.current
+        let currentHour = calendar.component(.hour, from: currentDate)
+        let currentMinute = calendar.component(.minute, from: currentDate)
+        let currentTotalMinutes = currentHour * 60 + currentMinute
+        let scheduledTotalMinutes = hour * 60 + minute
+        var diff = currentTotalMinutes - scheduledTotalMinutes
+        if diff < -720 {
+            diff += 1440
+        }
+        return max(0, diff)
     }
     
     public var effectiveSoundDisplayName: String {

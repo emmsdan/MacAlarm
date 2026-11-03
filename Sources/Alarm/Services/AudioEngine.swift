@@ -331,6 +331,38 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
         speechSynthesizer.speak(utterance)
     }
     
+    public func previewSarcasticVoice(
+        title: String,
+        description: String,
+        scheduledTime: String,
+        voiceIdentifier: String? = nil,
+        rate: Float = 0.50,
+        pitch: Float = 1.0
+    ) {
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+        let currentTimeStr = Self.currentSpokenTimeString(for: Date())
+        let cleanTitle = title.trimmingCharacters(in: .whitespaces).isEmpty ? "Morning Wake Up" : title.trimmingCharacters(in: .whitespaces)
+        let cleanDesc = description.trimmingCharacters(in: .whitespaces).isEmpty ? "It is time to rise and start your day" : description.trimmingCharacters(in: .whitespaces)
+        let msg = AnnouncementTemplates.randomSarcasticMessage(
+            title: cleanTitle,
+            description: cleanDesc,
+            currentTime: currentTimeStr,
+            scheduledTime: scheduledTime,
+            overdueMinutes: 14,
+            snoozeCount: 2
+        )
+        let utterance = AVSpeechUtterance(string: msg)
+        utterance.rate = min(0.70, max(0.30, rate))
+        utterance.pitchMultiplier = min(1.50, max(0.50, pitch))
+        utterance.volume = 1.0
+        if let voice = Self.resolveVoice(identifier: voiceIdentifier) {
+            utterance.voice = voice
+        }
+        speechSynthesizer.speak(utterance)
+    }
+    
     private func playTone(soundType: SoundType, customSoundPath: String? = nil, preview: Bool = false) {
         if soundType == .customAudio,
            let customPath = customSoundPath,
@@ -379,6 +411,18 @@ public final class AudioEngine: NSObject, ObservableObject, AVSpeechSynthesizerD
         let timeString = currentSpokenTimeString(for: currentDate)
         let title = alarm.title.isEmpty ? "Wake Up!" : alarm.title
         let desc = alarm.description.isEmpty ? "It is time to rise and start your day!" : alarm.description
+        let overdue = alarm.overdueMinutes(from: currentDate)
+        
+        if alarm.sarcasticSnoozeEnabled && (alarm.snoozeCount > 1 || overdue >= 5) {
+            return AnnouncementTemplates.randomSarcasticMessage(
+                title: title,
+                description: desc,
+                currentTime: timeString,
+                scheduledTime: alarm.formattedTime,
+                overdueMinutes: max(5, overdue),
+                snoozeCount: alarm.snoozeCount
+            )
+        }
         
         if cycleCount == 1 {
             return "Alarm ringing! Time is \(timeString). \(title). \(desc)."
