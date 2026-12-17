@@ -114,4 +114,42 @@ struct RegressionTests {
         bench.store.snoozeCurrentlyRinging()
         #expect(bench.store.alarms.contains { $0.snoozeCount == 1001 })
     }
+
+    @Test func turningAnAlarmOffDuringASnoozeSticks() {
+        let a = Bench(at: date(2, 7, 0)), b = Bench(at: date(2, 7, 0))
+        a.store.addAlarm(AlarmItem(title: "W", hour: 7, minute: 30, repeatDays: [2, 3]))
+        a.advance(to: date(2, 7, 30))
+        a.store.snoozeCurrentlyRinging()
+        b.store.mergeRemoteAlarms(a.store.alarms)
+        a.now = date(2, 7, 33)
+        a.store.toggleAlarm(id: a.store.alarms[0].id)
+        b.advance(to: date(2, 20, 0))
+        a.store.mergeRemoteAlarms(b.store.alarms)
+        #expect(!a.store.alarms[0].isEnabled)
+    }
+
+    @Test func alarmsMissedWithTheLidClosedOnARingingOneStayQuiet() {
+        let bench = Bench(at: date(2, 7, 0))
+        for hour in [7, 9, 13] {
+            bench.store.addAlarm(AlarmItem(title: "\(hour)h", hour: hour, minute: 30, repeatDays: [2]))
+        }
+        bench.advance(to: date(2, 7, 30))
+        bench.now = date(2, 20, 0)
+        bench.store.macDidWake()
+        bench.store.dismissCurrentlyRinging()
+        #expect(bench.presenter.started == ["7h"])
+    }
+
+    @Test func savingADeletedAlarmDoesNotReviveItsSnooze() {
+        let bench = Bench(at: date(2, 7, 0))
+        bench.store.addAlarm(AlarmItem(title: "W", hour: 7, minute: 30, repeatDays: [2]))
+        bench.advance(to: date(2, 7, 30))
+        bench.store.snoozeCurrentlyRinging()
+        let draft = bench.store.alarms[0]
+        bench.store.deleteAlarm(id: draft.id)
+        bench.now = date(2, 7, 50)
+        bench.store.saveEdits(draft)
+        #expect(bench.presenter.started == ["W"])
+        #expect(bench.store.alarms.count == 1)
+    }
 }

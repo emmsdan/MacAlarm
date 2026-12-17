@@ -73,7 +73,7 @@ public final class AlarmStore: ObservableObject {
     /// Starts watching the clock. Tests leave this out and call `checkAlarms()` themselves.
     public func startScheduling() {
         let workspace = NSWorkspace.shared.notificationCenter
-        workspace.addObserver(self, selector: #selector(clockMayHaveJumped), name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(workspaceDidWake), name: NSWorkspace.didWakeNotification, object: nil)
         for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(clockMayHaveJumped), name: name, object: nil)
         }
@@ -82,6 +82,16 @@ public final class AlarmStore: ObservableObject {
     
     @objc private nonisolated func clockMayHaveJumped() {
         Task { @MainActor in self.checkAlarms() }
+    }
+    
+    @objc private nonisolated func workspaceDidWake() {
+        Task { @MainActor in self.macDidWake() }
+    }
+    
+    /// Time spent asleep isn't time spent ringing: alarms missed meanwhile are judged from now.
+    func macDidWake() {
+        if busySince != nil { busySince = clock() }
+        checkAlarms()
     }
     
     // MARK: - Scheduling
@@ -142,12 +152,12 @@ public final class AlarmStore: ObservableObject {
     
     private func retireExpired(at now: Date) {
         let expired = alarms.compactMap { alarm in
-            AlarmSchedule.expiry(of: alarm, at: now, busySince: busySince).map { (alarm, $0) }
+            AlarmSchedule.expiry(of: alarm, at: now, busySince: busySince) == nil ? nil : alarm
         }
         guard !expired.isEmpty else { return }
-        for (alarm, moment) in expired {
-            // Dated when it lapsed, not now: another device may have changed the alarm since.
-            finish(alarm.id, at: max(moment, alarm.safeUpdatedAt))
+        for alarm in expired {
+            // Keeps its date: this isn't an edit, and must not win over a real one made elsewhere.
+            finish(alarm.id, at: alarm.safeUpdatedAt)
         }
         save()
     }
@@ -245,6 +255,9 @@ public final class AlarmStore: ObservableObject {
         guard let current = alarms.first(where: { $0.id == edited.id }) else {
             // It went away in the meantime; saving brings it back as a regular alarm.
             alarm.fireDate = nil
+            alarm.isSnoozed = false
+            alarm.snoozeUntil = nil
+            alarm.snoozeCount = 0
             return addAlarm(alarm)
         }
         let sameTime = (edited.hour, edited.minute) == (current.hour, current.minute) && edited.repeatDays == current.repeatDays
