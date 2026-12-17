@@ -1,485 +1,217 @@
 import SwiftUI
 
-public struct FullScreenAlarmView: View {
-    public let alarm: AlarmItem
+/// What covers the main display while an alarm rings.
+struct FullScreenAlarmView: View {
+    let alarm: AlarmItem
+    private let store = AlarmStore.shared
     
-    @ObservedObject private var store = AlarmStore.shared
-    @ObservedObject private var audioEngine = AudioEngine.shared
-    
-    @State private var pulseBackground: Bool = false
-    @StateObject private var holdState = HoldDismissState()
-    
-    // Math Challenge state
-    @State private var mathProblem: String = ""
-    @State private var mathAnswer: Int = 0
-    @State private var userAnswer: String = ""
-    @State private var mathError: Bool = false
-    
-    public init(alarm: AlarmItem) {
-        self.alarm = alarm
-    }
-    
-    public var body: some View {
-        ZStack {
-            // 1. Dynamic Pulsing Background
-            backgroundLayer
-            
-            // 2. Main Content
-            VStack(spacing: 24) {
-                // Top Status Badges
-                topStatusHeader
-                    .padding(.top, 40)
-                
-                Spacer()
-                
-                // Clock & Date Section
-                clockSection
-                
-                // Live Audio Spectrum Visualizer
-                VisualizerView(barColor: .red)
-                    .padding(.vertical, 8)
-                
-                // Alarm Title & Description Card (Loudly displayed!)
-                descriptionCard
-                    .padding(.horizontal, 48)
-                
-                Spacer()
-                
-                // Action Controls (Dismiss & Snooze)
-                controlsSection
-                    .padding(.bottom, 50)
-            }
-            .frame(maxWidth: 1100)
-            .padding(.horizontal, 32)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
-                pulseBackground = true
-            }
-            if alarm.challengeType == .mathChallenge {
-                generateMathProblem()
-            }
-        }
-    }
-    
-    // MARK: - Background Layer
-    
-    private var backgroundLayer: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            
-            // Ambient red/amber pulse
-            RadialGradient(
-                colors: [
-                    Color.red.opacity(pulseBackground ? 0.45 : 0.20),
-                    Color.orange.opacity(pulseBackground ? 0.25 : 0.10),
-                    Color.black.opacity(0.95)
-                ],
-                center: .center,
-                startRadius: 50,
-                endRadius: pulseBackground ? 900 : 650
-            )
-            .ignoresSafeArea()
-            .animation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true), value: pulseBackground)
-            
-            // Subtle tech grid lines
-            Rectangle()
-                .stroke(Color.red.opacity(0.08), lineWidth: 1)
-                .ignoresSafeArea()
-        }
-    }
-    
-    // MARK: - Top Header
-    
-    private var topStatusHeader: some View {
-        HStack(spacing: 16) {
-            Label("ALARM ACTIVE", systemImage: "bell.fill")
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundColor(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(Color.red.opacity(0.85)))
-                .shadow(color: .red.opacity(0.6), radius: 10)
-            
-            Label("SCREEN-LOCK ENGAGED", systemImage: "lock.shield.fill")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundColor(.white.opacity(0.9))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(Color.black.opacity(0.5)).overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1)))
-            
-            if alarm.volumeBlast {
-                Label("100% VOLUME BLAST", systemImage: "speaker.wave.3.fill")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.9))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(Color.black.opacity(0.5)).overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1)))
-            }
-            
-            if alarm.singVoiceEnabled {
-                Label("VOICE ANNOUNCEMENT ACTIVE", systemImage: "waveform.badge.mic")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.9))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(Color.black.opacity(0.5)).overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1)))
-            }
-        }
-    }
-    
-    // MARK: - Clock & Date
-    
-    private var clockSection: some View {
-        VStack(spacing: 8) {
-            Text(formattedCurrentTime)
-                .font(.system(size: 108, weight: .black, design: .rounded))
-                .foregroundColor(.white)
-                .shadow(color: .red.opacity(0.7), radius: 24, x: 0, y: 0)
-                .monospacedDigit()
-            
-            Text(formattedCurrentDate.uppercased())
-                .font(.system(size: 18, weight: .bold, design: .monospaced))
-                .foregroundColor(.white.opacity(0.85))
-                .tracking(4)
-        }
-    }
-    
-    private var formattedCurrentTime: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm:ss a"
-        return formatter.string(from: store.currentTime)
-    }
-    
-    private var formattedCurrentDate: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "EEEE, MMMM d, yyyy"
-        return formatter.string(from: store.currentTime)
-    }
-    
-    // MARK: - Description Card
-    
-    private var descriptionCard: some View {
-        VStack(spacing: 12) {
-            // Alarm Title
-            HStack(spacing: 12) {
-                Image(systemName: "bell.badge.fill")
-                    .font(.title2)
-                    .foregroundColor(.red)
-                
-                Text(alarm.title.isEmpty ? "Wake Up!" : alarm.title)
-                    .font(.system(size: 32, weight: .heavy, design: .rounded))
-                    .foregroundColor(.white)
-            }
-            
-            // Description Text
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            RingingClock(size: 168)
+            Text(alarm.title)
+                .font(.system(size: 44, weight: .bold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .padding(.top, 8)
             if !alarm.description.isEmpty {
-                VStack(spacing: 8) {
-                    Text(alarm.description)
-                        .font(.system(size: 22, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.95))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(4)
-                    
-                    if alarm.singVoiceEnabled {
-                        HStack(spacing: 6) {
-                            Image(systemName: "speaker.wave.2.fill")
-                                .font(.caption)
-                            Text("Speaking aloud & singing loud")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .foregroundColor(.red.opacity(0.9))
-                        .padding(.top, 4)
-                    }
-                }
-                .padding(.top, 4)
-            }
-        }
-        .padding(.horizontal, 36)
-        .padding(.vertical, 24)
-        .frame(maxWidth: 800)
-        .background(
-            RoundedRectangle(cornerRadius: 24)
-                .fill(Color.black.opacity(0.65))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24)
-                        .stroke(
-                            LinearGradient(
-                                colors: [Color.red.opacity(0.7), Color.orange.opacity(0.3), Color.white.opacity(0.1)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 2
-                        )
-                )
-                .shadow(color: .red.opacity(0.3), radius: 20)
-        )
-    }
-    
-    // MARK: - Controls Section
-    
-    private var controlsSection: some View {
-        VStack(spacing: 20) {
-            // Challenge controls if math
-            if alarm.challengeType == .mathChallenge {
-                mathChallengeUI
-            }
-            
-            HStack(spacing: 24) {
-                // SNOOZE BUTTON
-                Button(action: {
-                    store.snoozeCurrentlyRinging()
-                }) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "moon.zzz.fill")
-                            .font(.title3)
-                        Text("SNOOZE (\(alarm.snoozeMinutes) MIN)")
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
-                    }
-                    .foregroundColor(.white)
-                    .frame(minWidth: 220, minHeight: 64)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18)
-                            .fill(Color.white.opacity(0.15))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18)
-                                    .stroke(Color.white.opacity(0.3), lineWidth: 1.5)
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                
-                // DISMISS BUTTON / HOLD
-                if alarm.challengeType == .instantClick {
-                    instantDismissButton
-                } else if alarm.challengeType == .holdToDismiss {
-                    holdToDismissButton
-                }
-            }
-            
-            // Keyboard hint
-            Text("Tip: Spacebar to Snooze • Esc is locked")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(.white.opacity(0.5))
-        }
-    }
-    
-    // Instant Dismiss Button
-    private var instantDismissButton: some View {
-        Button(action: {
-            store.dismissCurrentlyRinging()
-        }) {
-            HStack(spacing: 10) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title2)
-                Text("DISMISS ALARM")
-                    .font(.system(size: 18, weight: .heavy, design: .rounded))
-            }
-            .foregroundColor(.white)
-            .frame(minWidth: 260, minHeight: 64)
-            .background(
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.red, Color(red: 0.8, green: 0.1, blue: 0.1)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18)
-                            .stroke(Color.white.opacity(0.35), lineWidth: 1.5)
-                    )
-                    .shadow(color: .red.opacity(0.6), radius: 15)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-    
-    // Hold to Dismiss Button
-    private var holdToDismissButton: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 18)
-                .fill(Color.red.opacity(0.3))
-                .frame(width: 280, height: 64)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18)
-                        .stroke(Color.red, lineWidth: 2)
-                )
-            
-            // Progress fill
-            GeometryReader { geo in
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(Color.red)
-                    .frame(width: geo.size.width * holdState.progress)
-            }
-            .frame(width: 280, height: 64)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            
-            HStack(spacing: 10) {
-                Image(systemName: holdState.isHolding ? "lock.open.fill" : "hand.tap.fill")
-                Text(holdState.isHolding ? "HOLDING... \(Int(holdState.progress * 100))%" : "HOLD 3 SECONDS TO STOP")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-            }
-            .foregroundColor(.white)
-        }
-        .onLongPressGesture(minimumDuration: 3.0, maximumDistance: 50, pressing: { pressing in
-            if pressing {
-                holdState.startHold {
-                    store.dismissCurrentlyRinging()
-                }
-            } else {
-                holdState.cancelHold()
-            }
-        }, perform: {
-            store.dismissCurrentlyRinging()
-        })
-    }
-    
-    // Math Challenge UI
-    private var mathChallengeUI: some View {
-        VStack(spacing: 14) {
-            Text("Solve this puzzle to prove you are awake:")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.white.opacity(0.8))
-            
-            HStack(spacing: 16) {
-                Text(mathProblem)
-                    .font(.system(size: 28, weight: .bold, design: .monospaced))
-                    .foregroundColor(.yellow)
-                
-                TextField("Your answer", text: $userAnswer)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 24, weight: .bold, design: .monospaced))
-                    .frame(width: 140, height: 48)
+                Text(alarm.description)
+                    .font(.system(size: 24))
                     .multilineTextAlignment(.center)
-                    .background(Color.white.opacity(0.15))
-                    .cornerRadius(12)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(mathError ? Color.red : Color.white.opacity(0.3), lineWidth: 2)
-                    )
-                    .onSubmit {
-                        checkMathAnswer()
-                    }
-                
-                Button("Unlock") {
-                    checkMathAnswer()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .controlSize(.large)
-            }
-            
-            if mathError {
-                Text("Incorrect! Try again.")
-                    .font(.caption)
-                    .foregroundColor(.red)
-            }
-        }
-        .padding(20)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color.black.opacity(0.75)))
-    }
-    
-    private func generateMathProblem() {
-        let a = Int.random(in: 12...49)
-        let b = Int.random(in: 11...39)
-        mathAnswer = a + b
-        mathProblem = "\(a) + \(b) = ?"
-        userAnswer = ""
-        mathError = false
-    }
-    
-    private func checkMathAnswer() {
-        if let val = Int(userAnswer.trimmingCharacters(in: .whitespaces)), val == mathAnswer {
-            store.dismissCurrentlyRinging()
-        } else {
-            mathError = true
-        }
-    }
-}
-
-// MARK: - Secondary Display Companion View
-
-public struct FullScreenSecondaryView: View {
-    public let alarm: AlarmItem
-    @ObservedObject private var store = AlarmStore.shared
-    
-    public init(alarm: AlarmItem) {
-        self.alarm = alarm
-    }
-    
-    public var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            
-            RadialGradient(
-                colors: [Color.red.opacity(0.2), Color.black],
-                center: .center,
-                startRadius: 100,
-                endRadius: 800
-            )
-            .ignoresSafeArea()
-            
-            VStack(spacing: 24) {
-                Image(systemName: "bell.badge.fill")
-                    .font(.system(size: 72))
-                    .foregroundColor(.red)
-                
-                Text(formattedCurrentTime)
-                    .font(.system(size: 80, weight: .black, design: .rounded))
-                    .foregroundColor(.white)
-                    .monospacedDigit()
-                
-                Text(alarm.title.isEmpty ? "ALARM ACTIVE" : alarm.title.uppercased())
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.9))
-                
-                Text("Please interact with the primary display to Snooze or Dismiss")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(.white.opacity(0.6))
+                    .lineLimit(4)
+                    .frame(maxWidth: 760)
                     .padding(.top, 12)
             }
+            LevelBars()
+                .padding(.top, 36)
+            Spacer()
+            controls
+                .padding(.bottom, 64)
         }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            ZStack {
+                BrandField()
+                PulsingGlow()
+            }
+            .ignoresSafeArea()
+        }
+        .environment(\.colorScheme, .dark)
     }
     
-    private var formattedCurrentTime: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm:ss a"
-        return formatter.string(from: store.currentTime)
-    }
-}
-
-@MainActor
-final class HoldDismissState: ObservableObject {
-    @Published var progress: CGFloat = 0.0
-    @Published var isHolding: Bool = false
-    private var timer: Timer?
-    
-    func startHold(onComplete: @escaping @MainActor () -> Void) {
-        cancelHold()
-        isHolding = true
-        progress = 0.0
-        let interval = 0.05
-        let total = 3.0
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self = self, self.isHolding else { return }
-                self.progress += CGFloat(interval / total)
-                if self.progress >= 1.0 {
-                    self.cancelHold()
-                    onComplete()
-                }
+    private var controls: some View {
+        VStack(spacing: 20) {
+            switch alarm.challengeType {
+            case .instantClick:
+                Button("Stop", action: store.dismissCurrentlyRinging)
+                    .buttonStyle(AlarmButtonStyle(isPrimary: true))
+                    .keyboardShortcut(.defaultAction)
+            case .holdToDismiss:
+                HoldToStopButton(onComplete: store.dismissCurrentlyRinging)
+            case .mathChallenge:
+                MathChallengeView(alarm: alarm, onSolved: store.dismissCurrentlyRinging)
+            }
+            if alarm.snoozeEnabled {
+                Button("Snooze for \(alarm.snoozeMinutes) min", action: store.snoozeCurrentlyRinging)
+                    .buttonStyle(AlarmButtonStyle(isPrimary: false))
+                    .keyboardShortcut(.space, modifiers: [])
+                    .help("Space")
             }
         }
     }
+}
+
+/// Covers the other displays.
+struct FullScreenSecondaryView: View {
+    let alarm: AlarmItem
     
-    func cancelHold() {
-        timer?.invalidate()
-        timer = nil
-        progress = 0.0
-        isHolding = false
+    var body: some View {
+        VStack(spacing: 12) {
+            RingingClock(size: 110)
+            Text(alarm.title).font(.system(size: 32, weight: .bold))
+            Text("Stop the alarm on your main display.").font(.title2)
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(BrandField().overlay(.black.opacity(0.45)).ignoresSafeArea())
+    }
+}
+
+private struct RingingClock: View {
+    let size: CGFloat
+    
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            Text(context.date.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: size, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        }
+    }
+}
+
+/// Bars that follow the ringtone. The level is read when a frame is drawn, so nothing else on
+/// screen is touched.
+private struct LevelBars: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let count = 28
+    
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { context in
+            Canvas { canvas, size in
+                let level = reduceMotion ? 0.4 : AudioEngine.shared.currentLevel()
+                let time = context.date.timeIntervalSinceReferenceDate
+                let step = size.width / Double(count)
+                var bars = Path()
+                for index in 0..<count {
+                    let wave = 0.35 + 0.65 * abs(sin(Double(index) * 0.55 + time * 6))
+                    let height = max(6, size.height * level * wave)
+                    let bar = CGRect(x: Double(index) * step, y: (size.height - height) / 2, width: 6, height: height)
+                    bars.addRoundedRect(in: bar, cornerSize: CGSize(width: 3, height: 3))
+                }
+                canvas.fill(bars, with: .color(.white.opacity(0.9)))
+            }
+        }
+        .frame(width: 392, height: 64)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AlarmButtonStyle: ButtonStyle {
+    let isPrimary: Bool
+    
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: isPrimary ? 24 : 18, weight: .semibold))
+            .foregroundStyle(isPrimary ? Color.brandDeep : .white)
+            .frame(width: 320, height: isPrimary ? 72 : 52)
+            .background(isPrimary ? .white : .white.opacity(0.16), in: .rect(cornerRadius: 16))
+            .contentShape(.rect)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+private struct HoldToStopButton: View {
+    let onComplete: () -> Void
+    @State private var isHolding = false
+    private let duration = 3.0
+    
+    var body: some View {
+        Text(isHolding ? "Keep holding…" : "Hold for 3 seconds to stop")
+            .font(.system(size: 22, weight: .semibold))
+            .frame(width: 400, height: 72)
+            .background(alignment: .leading) {
+                Rectangle()
+                    .fill(.white.opacity(0.4))
+                    .scaleEffect(x: isHolding ? 1 : 0, anchor: .leading)
+                    .animation(isHolding ? .linear(duration: duration) : .easeOut(duration: 0.2), value: isHolding)
+            }
+            .background(.white.opacity(0.16))
+            .clipShape(.rect(cornerRadius: 16))
+            .contentShape(.rect)
+            .onLongPressGesture(minimumDuration: duration, maximumDistance: 60, perform: onComplete) { isHolding = $0 }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, onComplete)
+    }
+}
+
+private struct MathChallengeView: View {
+    let onSolved: () -> Void
+    @State private var challenge: MathChallenge
+    @State private var answer = ""
+    @State private var isWrong = false
+    @FocusState private var isFocused: Bool
+    
+    init(alarm: AlarmItem, onSolved: @escaping () -> Void) {
+        self.onSolved = onSolved
+        _challenge = State(initialValue: MathChallenge(required: alarm.mathProblemCount, difficulty: alarm.mathDifficulty))
+    }
+    
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 20) {
+                Text("\(challenge.problem.text) =")
+                    .font(.system(size: 40, weight: .bold))
+                    .monospacedDigit()
+                TextField("", text: $answer)
+                    .accessibilityLabel("Answer")
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 36, weight: .bold))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Color.brandDeep)
+                    .frame(width: 150, height: 64)
+                    .background(.white, in: .rect(cornerRadius: 12))
+                    .environment(\.colorScheme, .light)
+                    .focused($isFocused)
+                    .onSubmit(check)
+                Button("Check", action: check)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 110, height: 64)
+                    .background(.white.opacity(0.16), in: .rect(cornerRadius: 12))
+            }
+            Text(hint)
+                .font(.system(size: 18, weight: .medium))
+        }
+        .onAppear { isFocused = true }
+    }
+    
+    private var hint: String {
+        if isWrong { return challenge.required > 1 ? "Wrong answer. Starting over." : "Wrong answer. Try this one." }
+        if challenge.required > 1 { return "\(challenge.solved) of \(challenge.required) solved" }
+        return "Solve it to stop the alarm"
+    }
+    
+    private func check() {
+        let outcome = challenge.submit(answer)
+        isFocused = true
+        guard outcome != .ignored else { return }
+        answer = ""
+        isWrong = outcome == .wrong
+        if outcome == .solved { onSolved() }
     }
 }

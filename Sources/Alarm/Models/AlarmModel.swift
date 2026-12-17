@@ -84,6 +84,25 @@ public enum ChallengeType: String, Codable, CaseIterable, Identifiable, Sendable
     }
 }
 
+public enum MathDifficulty: String, Codable, CaseIterable, Identifiable, Sendable {
+    case easy
+    case hard
+    
+    public var id: String { rawValue }
+    
+    public init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? ""
+        self = MathDifficulty(rawValue: raw) ?? .easy
+    }
+    
+    public var displayName: String {
+        switch self {
+        case .easy: return "Easy (28 + 19)"
+        case .hard: return "Hard (17 × 12 + 48)"
+        }
+    }
+}
+
 public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var title: String
@@ -101,6 +120,10 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
     public var voicePitch: Float
     public var volumeBlast: Bool
     public var challengeType: ChallengeType
+    /// How many problems in a row must be solved when `challengeType` is `.mathChallenge`.
+    public var mathProblemCount: Int
+    public var mathDifficulty: MathDifficulty
+    public var snoozeEnabled: Bool
     public var snoozeMinutes: Int
     public var isSnoozed: Bool
     public var snoozeUntil: Date?
@@ -108,6 +131,8 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
     public var sarcasticSnoozeEnabled: Bool
     public var lastTriggeredDate: Date?
     public var updatedAt: Date?
+    /// Exact moment a timer goes off. `nil` for regular alarms, which follow `hour`/`minute`.
+    public var fireDate: Date?
     
     enum CodingKeys: String, CodingKey {
         case id
@@ -126,6 +151,9 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         case voicePitch
         case volumeBlast
         case challengeType
+        case mathProblemCount
+        case mathDifficulty
+        case snoozeEnabled
         case snoozeMinutes
         case isSnoozed
         case snoozeUntil
@@ -133,6 +161,7 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         case sarcasticSnoozeEnabled
         case lastTriggeredDate
         case updatedAt
+        case fireDate
     }
     
     public init(
@@ -152,13 +181,17 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         voicePitch: Float = 1.0,
         volumeBlast: Bool = true,
         challengeType: ChallengeType = .instantClick,
+        mathProblemCount: Int = 1,
+        mathDifficulty: MathDifficulty = .easy,
+        snoozeEnabled: Bool = true,
         snoozeMinutes: Int = 9,
         isSnoozed: Bool = false,
         snoozeUntil: Date? = nil,
         snoozeCount: Int = 0,
         sarcasticSnoozeEnabled: Bool = true,
         lastTriggeredDate: Date? = nil,
-        updatedAt: Date? = Date()
+        updatedAt: Date? = Date(),
+        fireDate: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -176,6 +209,9 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         self.voicePitch = voicePitch
         self.volumeBlast = volumeBlast
         self.challengeType = challengeType
+        self.mathProblemCount = mathProblemCount
+        self.mathDifficulty = mathDifficulty
+        self.snoozeEnabled = snoozeEnabled
         self.snoozeMinutes = snoozeMinutes
         self.isSnoozed = isSnoozed
         self.snoozeUntil = snoozeUntil
@@ -183,6 +219,7 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         self.sarcasticSnoozeEnabled = sarcasticSnoozeEnabled
         self.lastTriggeredDate = lastTriggeredDate
         self.updatedAt = updatedAt ?? Date()
+        self.fireDate = fireDate
     }
     
     public init(from decoder: Decoder) throws {
@@ -190,9 +227,12 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         self.id = (try? container.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
         self.title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? "Alarm"
         self.description = (try? container.decodeIfPresent(String.self, forKey: .description)) ?? ""
-        self.hour = (try? container.decodeIfPresent(Int.self, forKey: .hour)) ?? 7
-        self.minute = (try? container.decodeIfPresent(Int.self, forKey: .minute)) ?? 30
-        self.repeatDays = (try? container.decodeIfPresent([Int].self, forKey: .repeatDays)) ?? []
+        // Clamped: these can arrive corrupted from disk or from another device.
+        self.hour = min(23, max(0, (try? container.decodeIfPresent(Int.self, forKey: .hour)) ?? 7))
+        self.minute = min(59, max(0, (try? container.decodeIfPresent(Int.self, forKey: .minute)) ?? 30))
+        self.repeatDays = Set((try? container.decodeIfPresent([Int].self, forKey: .repeatDays)) ?? [])
+            .filter { (1...7).contains($0) }
+            .sorted()
         self.isEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .isEnabled)) ?? true
         self.soundType = (try? container.decodeIfPresent(SoundType.self, forKey: .soundType)) ?? .digitalBeep
         self.customSoundPath = try? container.decodeIfPresent(String.self, forKey: .customSoundPath)
@@ -203,13 +243,17 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         self.voicePitch = (try? container.decodeIfPresent(Float.self, forKey: .voicePitch)) ?? 1.0
         self.volumeBlast = (try? container.decodeIfPresent(Bool.self, forKey: .volumeBlast)) ?? true
         self.challengeType = (try? container.decodeIfPresent(ChallengeType.self, forKey: .challengeType)) ?? .instantClick
-        self.snoozeMinutes = (try? container.decodeIfPresent(Int.self, forKey: .snoozeMinutes)) ?? 9
+        self.mathProblemCount = min(10, max(1, (try? container.decodeIfPresent(Int.self, forKey: .mathProblemCount)) ?? 1))
+        self.mathDifficulty = (try? container.decodeIfPresent(MathDifficulty.self, forKey: .mathDifficulty)) ?? .easy
+        self.snoozeEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .snoozeEnabled)) ?? true
+        self.snoozeMinutes = min(120, max(1, (try? container.decodeIfPresent(Int.self, forKey: .snoozeMinutes)) ?? 9))
         self.isSnoozed = (try? container.decodeIfPresent(Bool.self, forKey: .isSnoozed)) ?? false
         self.snoozeUntil = try? container.decodeIfPresent(Date.self, forKey: .snoozeUntil)
         self.snoozeCount = (try? container.decodeIfPresent(Int.self, forKey: .snoozeCount)) ?? 0
         self.sarcasticSnoozeEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .sarcasticSnoozeEnabled)) ?? true
         self.lastTriggeredDate = try? container.decodeIfPresent(Date.self, forKey: .lastTriggeredDate)
         self.updatedAt = try? container.decodeIfPresent(Date.self, forKey: .updatedAt)
+        self.fireDate = try? container.decodeIfPresent(Date.self, forKey: .fireDate)
     }
     
     public func overdueMinutes(from currentDate: Date = Date()) -> Int {
@@ -241,23 +285,28 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         return updatedAt ?? Date.distantPast
     }
     
+    /// Clock time in the user's own 12/24-hour format.
     public var formattedTime: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm a"
-        var comps = DateComponents()
-        comps.hour = hour
-        comps.minute = minute
-        if let date = Calendar.current.date(from: comps) {
-            return formatter.string(from: date)
-        }
-        return String(format: "%02d:%02d", hour, minute)
+        wallClockDate.formatted(date: .omitted, time: .shortened)
     }
     
-    public var timeOnly24Hour: String {
-        return String(format: "%02d:%02d", hour, minute)
+    private var wallClockDate: Date {
+        Calendar.current.date(from: DateComponents(year: 2001, month: 1, day: 1, hour: hour, minute: minute))
+            ?? Date(timeIntervalSinceReferenceDate: 0)
     }
+    
+    /// Scheduled time as the (English) announcement voice should say it.
+    public var spokenTime: String {
+        AnnouncementTemplates.spokenTime(for: wallClockDate)
+    }
+    
+    /// A one-off timer, as opposed to an alarm set for a time of day.
+    public var isTimer: Bool { fireDate != nil }
     
     public var repeatDaysSummary: String {
+        if isTimer {
+            return "Timer"
+        }
         if repeatDays.isEmpty {
             return "Once"
         }
@@ -276,48 +325,5 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         
         let dayNames = ["", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         return sorted.compactMap { $0 < dayNames.count ? dayNames[$0] : nil }.joined(separator: ", ")
-    }
-    
-    public func nextTriggerDate(from now: Date = Date()) -> Date? {
-        let calendar = Calendar.current
-        
-        // If currently snoozed, check snooze date
-        if isSnoozed, let snoozeUntil = snoozeUntil {
-            if snoozeUntil > now {
-                return snoozeUntil
-            }
-        }
-        
-        guard isEnabled else { return nil }
-        
-        var dateComponents = DateComponents()
-        dateComponents.hour = hour
-        dateComponents.minute = minute
-        dateComponents.second = 0
-        
-        if repeatDays.isEmpty {
-            // One-time alarm
-            var candidate = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: now)!
-            if candidate <= now {
-                candidate = calendar.date(byAdding: .day, value: 1, to: candidate)!
-            }
-            return candidate
-        } else {
-            // Recurring alarm on specific weekdays
-            var nextDate: Date? = nil
-            for day in 0...7 {
-                guard let candidateDay = calendar.date(byAdding: .day, value: day, to: now) else { continue }
-                let weekday = calendar.component(.weekday, from: candidateDay)
-                if repeatDays.contains(weekday) {
-                    guard let candidate = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: candidateDay) else { continue }
-                    if candidate > now {
-                        if nextDate == nil || candidate < nextDate! {
-                            nextDate = candidate
-                        }
-                    }
-                }
-            }
-            return nextDate
-        }
     }
 }

@@ -60,7 +60,7 @@ DMG_FILE="MacAlarm-${NEW_VERSION}.dmg"
 # 6. Auto-update /Applications/MacAlarm Now.app if previously installed
 if [ -d "/Applications/MacAlarm Now.app" ]; then
     echo "=== Updating /Applications/MacAlarm Now.app ==="
-    pkill -f "MacAlarm" || true
+    pkill -x "MacAlarm" || true
     rm -rf "/Applications/MacAlarm Now.app"
     cp -R "MacAlarm Now.app" "/Applications/"
     echo "✓ Updated /Applications/MacAlarm Now.app to v$NEW_VERSION"

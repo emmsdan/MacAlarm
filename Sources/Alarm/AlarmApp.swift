@@ -2,13 +2,21 @@ import SwiftUI
 
 @main
 struct AlarmApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     
     var body: some Scene {
-        Window("MacAlarm Now", id: "main") {
-            MainDashboardView()
+        Window("MacAlarm Now", id: AppRouter.mainWindowID) {
+            MainView()
         }
-        .windowResizability(.contentMinSize)
-        .defaultSize(width: 820, height: 700)
+        .defaultSize(width: 860, height: 640)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Alarm…") {
+                    AppRouter.shared.showMainWindow()
+                    AppRouter.shared.newAlarm()
+                }
+                .keyboardShortcut("n")
+            }
+        }
     }
 }

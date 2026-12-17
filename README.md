@@ -12,7 +12,7 @@ A native macOS application designed to work like a phone alarm: it **blocks the 
    - Uses `CGShieldingWindowLevel` to float above **all** windows, spaces, the macOS Dock, and the Menu Bar.
    - For multi-monitor setups, companion displays show a dark ambient blackout screen so you cannot look away.
    - Prevents display and system sleep while ringing (`IOPMAssertionCreateWithName`).
-   - Disables Escape and forces completion of the wake-up dismiss or snooze requirement.
+   - Esc, ⌘Q, ⌘Tab and the menu bar are no way around it: the alarm has to be dismissed or snoozed on screen.
 
 2. **Rings & Sings Loud**
    - **Rings**: Synthesized high-piercing tone profiles:
@@ -21,27 +21,31 @@ A native macOS application designed to work like a phone alarm: it **blocks the 
      - *Emergency Red Siren* (frequency-sweeping siren)
      - *Harmonious Marimba Chime* (arpeggiated major chords)
    - **Sings Loud**: Built-in `AVSpeechSynthesizer` loudly announces your alarm title and custom description repeatedly alongside the alarm chords.
-   - **100% Volume Blast**: Automatically boosts macOS output volume to 100% and un-mutes the speaker, restoring your previous volume once dismissed.
+   - **100% Volume Blast**: Holds the output at 100% and un-muted until the alarm stops, then restores your previous volume.
    - **Dynamic Audio Visualizer**: Live spectrum bars bouncing to the beat of the ring and voice announcement.
 
 3. **Delightful & Intuitive User Experience**
-   - Clean tabbed interface:
-     - **Alarms**: Overview of scheduled alarms with smooth toggles and duplicate actions.
-     - **Quick Focus**: 1-click power naps (20m), Pomodoro sprints (25m), deep work (45m), and short recharges (5m).
-     - **Cloud Sync**: Simple email-based device synchronization without technical jargon.
+   - **Alarms**: What rings next, and every alarm with its toggle.
+   - **Timers**: 1-click power naps (20m), Pomodoro sprints (25m), deep work (45m), short recharges (5m), or any custom length.
+   - **Settings**: Open at login, keep the Mac awake for upcoming alarms, and sync between devices.
    - **One-Tap Presets**: Quick chips for Morning Wake-Up, Deep Focus, Heavy Sleeper, and Daily Medicine.
    - **Voice Preview**: Listen to how your custom alarm message sounds in the editor.
 
 4. **Wake-Up Dismiss Requirements**
    - **Standard Dismiss**: High-contrast button.
    - **Hold 3 Seconds**: Requires holding down the button for 3 uninterrupted seconds with progress fill.
-   - **Solve Math Problem**: Presents a random arithmetic equation (e.g. `28 + 19 = ?`) that must be solved before the alarm will stop.
-   - **Snooze**: One-click or Spacebar shortcut (+5m, +9m, +15m).
+   - **Solve Math Problems**: 1 to 10 problems in a row, easy (`28 + 19`) or hard (`17 × 12 + 48`). A wrong answer starts over.
+   - **Snooze**: One click or Spacebar, for as long as you choose, or turned off entirely for that alarm.
 
-5. **Cloud Synchronization (Environment-Driven)**
+5. **Dependable**
+   - Alarms ring up to 30 minutes late if the Mac was asleep at the scheduled time.
+   - Optionally prevents idle sleep in the 12 hours before an alarm. A Mac with its lid closed still sleeps, and alarms only ring while the app is running.
+
+6. **Cloud Synchronization (Environment-Driven)**
    - **Seamless Device Sync**: Users simply enter their email address to synchronize alarms across devices.
    - **Zero Developer Jargon**: All server settings are driven via environment variables or `.env` files rather than cluttering user settings.
    - **Supported Environment Variables**:
+     - `REDIS_URL`: Complete address, e.g. `rediss://user:password@host:6380` (takes precedence over the ones below)
      - `REDIS_HOST`: Redis host / IP (default: `127.0.0.1`)
      - `REDIS_PORT`: Redis port (default: `6379`, or `6380` for TLS)
      - `REDIS_PASSWORD`: Optional authentication token

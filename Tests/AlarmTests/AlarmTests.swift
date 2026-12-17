@@ -9,7 +9,8 @@ struct AlarmSyncTests {
     private func makeIsolatedTestStore() -> (store: AlarmStore, directory: URL) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MacAlarmTests-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let store = AlarmStore(storageDirectory: dir, enableCloudSync: false)
+        try? Data("[]".utf8).write(to: dir.appendingPathComponent("alarms.json"))
+        let store = AlarmStore(storageDirectory: dir)
         return (store, dir)
     }
     
@@ -106,7 +107,7 @@ struct AlarmSyncTests {
         
         try v1Json.write(to: dir.appendingPathComponent("alarms.json"), options: .atomic)
         
-        let upgradedStore = AlarmStore(storageDirectory: dir, enableCloudSync: false)
+        let upgradedStore = AlarmStore(storageDirectory: dir)
         #expect(upgradedStore.alarms.count == 1)
         #expect(upgradedStore.alarms.first?.id == oldId)
         #expect(upgradedStore.alarms.first?.title == "User's Existing 6 AM Alarm")
@@ -130,14 +131,14 @@ struct AlarmSyncTests {
         comps.hour = 7
         comps.minute = 39
         let snoozedTriggerDate = Calendar.current.date(from: comps)!
-        let expectedSpokenTime = AudioEngine.currentSpokenTimeString(for: snoozedTriggerDate)
+        let expectedSpokenTime = AnnouncementTemplates.spokenTime(for: snoozedTriggerDate)
         
-        let cycle1Msg = AudioEngine.buildAnnouncementMessage(for: alarm, cycleCount: 1, currentDate: snoozedTriggerDate)
-        let cycle2Msg = AudioEngine.buildAnnouncementMessage(for: alarm, cycleCount: 2, currentDate: snoozedTriggerDate)
-        let cycle3Msg = AudioEngine.buildAnnouncementMessage(for: alarm, cycleCount: 3, currentDate: snoozedTriggerDate)
+        let cycle1Msg = AnnouncementTemplates.announcement(for: alarm, cycle: 1, at: snoozedTriggerDate)
+        let cycle2Msg = AnnouncementTemplates.announcement(for: alarm, cycle: 2, at: snoozedTriggerDate)
+        let cycle3Msg = AnnouncementTemplates.announcement(for: alarm, cycle: 3, at: snoozedTriggerDate)
         
         #expect(cycle1Msg.contains(expectedSpokenTime))
-        #expect(!cycle1Msg.contains(alarm.formattedTime))
+        #expect(!cycle1Msg.contains(alarm.spokenTime))
         #expect(cycle2Msg.contains(expectedSpokenTime))
         #expect(cycle3Msg.contains(expectedSpokenTime))
     }
@@ -164,17 +165,17 @@ struct AlarmSyncTests {
         
         #expect(alarm.overdueMinutes(from: overdueDate) == 18)
         
-        let msg = AudioEngine.buildAnnouncementMessage(for: alarm, cycleCount: 1, currentDate: overdueDate)
+        let msg = AnnouncementTemplates.announcement(for: alarm, cycle: 1, at: overdueDate)
         #expect(msg.contains("Gym Session"))
         #expect(msg.contains("18"))
     }
     
     @Test func testCustomizableVoiceOptionsAndPersistence() throws {
-        let voices = AudioEngine.availableVoiceOptions()
+        let voices = VoiceCatalog.options()
         #expect(!voices.isEmpty)
         
-        let maleVoice = AudioEngine.resolveVoice(identifier: "preset:male")
-        let femaleVoice = AudioEngine.resolveVoice(identifier: "preset:female")
+        let maleVoice = VoiceCatalog.resolve(identifier: "preset:male")
+        let femaleVoice = VoiceCatalog.resolve(identifier: "preset:female")
         #expect(maleVoice != nil)
         #expect(femaleVoice != nil)
         
@@ -229,7 +230,7 @@ struct AlarmSyncTests {
             minute: 0,
             updatedAt: oldDate
         )
-        store.alarms = [localAlarm]
+        store.applyRemote([localAlarm])
         
         let remoteAlarm = AlarmItem(
             id: alarmId,
@@ -239,7 +240,7 @@ struct AlarmSyncTests {
             updatedAt: newDate
         )
         
-        store.mergeRemoteAlarms([remoteAlarm], remoteLastUpdated: newDate, remoteDeviceId: "remote-device")
+        store.mergeRemoteAlarms([remoteAlarm])
         
         #expect(store.alarms.count == 1)
         #expect(store.alarms.first?.title == "New Remote Title")
@@ -261,7 +262,7 @@ struct AlarmSyncTests {
             minute: 45,
             updatedAt: newDate
         )
-        store.alarms = [localAlarm]
+        store.applyRemote([localAlarm])
         
         let remoteAlarm = AlarmItem(
             id: alarmId,
@@ -271,7 +272,7 @@ struct AlarmSyncTests {
             updatedAt: oldDate
         )
         
-        store.mergeRemoteAlarms([remoteAlarm], remoteLastUpdated: oldDate, remoteDeviceId: "remote-device")
+        store.mergeRemoteAlarms([remoteAlarm])
         
         #expect(store.alarms.count == 1)
         #expect(store.alarms.first?.title == "New Local Offline Edit")
@@ -293,14 +294,9 @@ struct AlarmSyncTests {
             minute: 0,
             updatedAt: creationDate
         )
-        store.alarms = [alarm]
+        store.applyRemote([alarm])
         
-        store.mergeRemoteAlarms(
-            [],
-            remoteLastUpdated: Date(),
-            remoteDeviceId: "remote-device",
-            remoteDeletedIds: [deletedId.uuidString: deletionDate]
-        )
+        store.mergeRemoteAlarms([], deletedIds: [deletedId.uuidString: deletionDate])
         
         #expect(store.alarms.isEmpty)
         #expect(store.deletedAlarmIds[deletedId.uuidString] == deletionDate)
