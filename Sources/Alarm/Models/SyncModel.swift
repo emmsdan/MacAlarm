@@ -39,14 +39,14 @@ public struct SyncSettings: Codable, Equatable, Sendable {
         }
         // Normalize email to safe channel name
         let safeName = cleanEmail.replacingOccurrences(of: "@", with: "_at_").replacingOccurrences(of: ".", with: "_")
-        let prefix = ProcessInfo.processInfo.environment["REDIS_CHANNEL_PREFIX"] ?? "macalarm:sync:"
+        let prefix = SyncEnvironment.values["REDIS_CHANNEL_PREFIX"] ?? "macalarm:sync:"
         return "\(prefix)\(safeName)"
     }
     
     public var activeDataKey: String {
         let cleanEmail = email.lowercased().trimmingCharacters(in: .whitespaces)
         let safeName = cleanEmail.isEmpty ? "default" : cleanEmail.replacingOccurrences(of: "@", with: "_at_").replacingOccurrences(of: ".", with: "_")
-        let prefix = ProcessInfo.processInfo.environment["REDIS_KEY_PREFIX"] ?? "macalarm:data:"
+        let prefix = SyncEnvironment.values["REDIS_KEY_PREFIX"] ?? "macalarm:data:"
         return "\(prefix)\(safeName):alarms"
     }
 }
@@ -108,29 +108,4 @@ public struct SyncMessage: Codable, Sendable {
         self.alarm = alarm
         self.alarms = alarms
     }
-}
-
-public struct SyncLogEntry: Identifiable, Sendable {
-    public let id = UUID()
-    public let timestamp: Date
-    public let message: String
-    public let isSuccess: Bool
-    
-    public init(timestamp: Date = Date(), message: String, isSuccess: Bool = true) {
-        self.timestamp = timestamp
-        self.message = message
-        self.isSuccess = isSuccess
-    }
-    
-    public var formattedTime: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        return formatter.string(from: timestamp)
-    }
-}
-
-public extension Notification.Name {
-    static let openNewAlarmSheet = Notification.Name("com.alarm.openNewAlarmSheet")
-    static let openEditAlarmSheet = Notification.Name("com.alarm.openEditAlarmSheet")
-    static let alarmsUpdatedFromRemote = Notification.Name("com.alarm.alarmsUpdatedFromRemote")
 }

@@ -1,737 +1,282 @@
 import SwiftUI
-import AppKit
 import UniformTypeIdentifiers
 
-public struct AlarmEditView: View {
+struct AlarmEditView: View {
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var audio = AudioEngine.shared
     
-    public var alarmToEdit: AlarmItem?
-    public var onSave: (AlarmItem) -> Void
+    private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
     
-    @State private var title: String = ""
-    @State private var description: String = ""
-    @State private var selectedDate: Date = Date()
-    @State private var repeatDays: Set<Int> = []
-    @State private var soundType: SoundType = .digitalBeep
-    @State private var customSoundPath: String = ""
-    @State private var customSoundName: String = ""
-    @State private var customAudioError: String? = nil
-    @State private var singVoiceEnabled: Bool = true
-    @State private var sarcasticSnoozeEnabled: Bool = true
-    @State private var voiceIdentifier: String = ""
-    @State private var voiceGenderFilter: String = "All"
-    @State private var voiceRate: Float = 0.50
-    @State private var voicePitch: Float = 1.0
-    @State private var volumeBlast: Bool = true
-    @State private var challengeType: ChallengeType = .instantClick
-    @State private var snoozeMinutes: Int = 9
-    @State private var availableVoices: [VoiceOption] = AudioEngine.availableVoiceOptions()
+    private let original: AlarmItem?
+    @State private var draft: AlarmItem
+    @State private var time: Date
+    @State private var voices: [VoiceOption] = []
+    @State private var isChoosingFile = false
+    @State private var audioError: String?
     
-    @ObservedObject private var audioEngine = AudioEngine.shared
-    
-    private let weekdays = [
-        (1, "Sun"), (2, "Mon"), (3, "Tue"), (4, "Wed"),
-        (5, "Thu"), (6, "Fri"), (7, "Sat")
-    ]
-    
-    public init(alarmToEdit: AlarmItem? = nil, onSave: @escaping (AlarmItem) -> Void) {
-        self.alarmToEdit = alarmToEdit
-        self.onSave = onSave
+    /// - Parameter alarm: `nil` creates a new alarm.
+    init(alarm: AlarmItem?) {
+        original = alarm
+        let calendar = Calendar.current
+        let suggestion = calendar.dateComponents([.hour, .minute], from: Date().addingTimeInterval(15 * 60))
+        let draft = alarm ?? AlarmItem(title: "", hour: suggestion.hour ?? 7, minute: suggestion.minute ?? 30)
+        _draft = State(initialValue: draft)
+        _time = State(initialValue: calendar.date(bySettingHour: draft.hour, minute: draft.minute, second: 0, of: Date()) ?? Date())
     }
     
-    public var body: some View {
+    var body: some View {
         VStack(spacing: 0) {
-            // Header
-            HStack {
-                Text(alarmToEdit == nil ? "New Alarm" : "Edit Alarm")
-                    .font(.system(size: 20, weight: .bold))
-                
-                Spacer()
-                
-                Button("Cancel") {
-                    audioEngine.stopRinging()
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                
-                Button("Save") {
-                    saveAlarm()
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
+            Form {
+                basics
+                soundSection
+                voiceSection
+                stopSection
             }
-            .padding()
-            .background(Color(NSColor.windowBackgroundColor))
+            .formStyle(.grouped)
             
             Divider()
-            
-            ScrollView {
-                VStack(spacing: 24) {
-                    // Quick Preset Templates (if new alarm)
-                    if alarmToEdit == nil {
-                        presetsSection
-                    }
-                    
-                    // Time Picker Section
-                    timePickerSection
-                    
-                    // Title & Description Section
-                    titleAndDescriptionSection
-                    
-                    // Repeat Days Section
-                    repeatDaysSection
-                    
-                    // Sound & Voice Section (Rings & Sings Loud!)
-                    soundAndVoiceSection
-                    
-                    // Dismiss Challenge & Snooze Section
-                    challengeAndSnoozeSection
-                }
-                .padding(24)
+            HStack {
+                if original == nil { presetsMenu }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: save)
+                    .keyboardShortcut(.defaultAction)
             }
+            .padding(16)
         }
-        .frame(width: 540, height: 680)
-        .onAppear {
-            setupInitialValues()
+        .frame(width: 520, height: 640)
+        .tint(.brand)
+        .task {
+            audio.refreshCustomSounds()
+            voices = await VoiceCatalog.load()
+        }
+        .onDisappear { audio.stopPreview() }
+        .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.audio]) { result in
+            importSound(result)
         }
     }
     
     // MARK: - Sections
     
-    private var presetsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Quick Presets")
-                .font(.headline)
-            
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    presetChip(
-                        name: "🌅 Morning Wake-Up",
-                        hour: 7, minute: 30,
-                        title: "Morning Wake Up",
-                        desc: "Rise and shine! Time to conquer the day with high energy!",
-                        sound: .digitalBeep,
-                        days: [2, 3, 4, 5, 6],
-                        challenge: .instantClick
-                    )
-                    presetChip(
-                        name: "⚡ Deep Focus Sprint",
-                        hour: 11, minute: 0,
-                        title: "Deep Focus Sprint Complete",
-                        desc: "Great focus session! Stand up, stretch, and rest your eyes.",
-                        sound: .harmoniousWake,
-                        days: [2, 3, 4, 5, 6],
-                        challenge: .instantClick
-                    )
-                    presetChip(
-                        name: "🔥 Heavy Sleeper",
-                        hour: 6, minute: 30,
-                        title: "Wake Up Right Now!",
-                        desc: "Get out of bed immediately! Solve the puzzle to turn this off!",
-                        sound: .emergencySiren,
-                        days: [1, 2, 3, 4, 5, 6, 7],
-                        challenge: .mathChallenge
-                    )
-                    presetChip(
-                        name: "💊 Daily Medicine",
-                        hour: 9, minute: 0,
-                        title: "Take Daily Medication",
-                        desc: "Time to take your vitamins and prescribed medication.",
-                        sound: .twinBell,
-                        days: [1, 2, 3, 4, 5, 6, 7],
-                        challenge: .instantClick
-                    )
+    private var basics: some View {
+        Section {
+            DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
+                .font(.title2.weight(.semibold))
+            TextField("Title", text: $draft.title, prompt: Text("Wake up"))
+            TextField("Description", text: $draft.description, prompt: Text("Shown full screen and read out loud"), axis: .vertical)
+                .lineLimit(1...3)
+            LabeledContent("Repeat") {
+                HStack(spacing: 6) {
+                    ForEach(1...7, id: \.self) { day in
+                        dayButton(day)
+                    }
                 }
             }
+        } footer: {
+            HStack(spacing: 14) {
+                Text(draft.repeatDays.isEmpty ? "Rings once, then turns off." : draft.repeatDaysSummary)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Weekdays") { draft.repeatDays = Array(2...6) }
+                Button("Every Day") { draft.repeatDays = Array(1...7) }
+                Button("Once") { draft.repeatDays = [] }
+            }
+            .buttonStyle(.link)
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
     }
     
-    private func presetChip(name: String, hour: Int, minute: Int, title: String, desc: String, sound: SoundType, days: [Int], challenge: ChallengeType) -> some View {
-        Button(action: {
-            self.title = title
-            self.description = desc
-            self.soundType = sound
-            self.repeatDays = Set(days)
-            self.challengeType = challenge
-            var comps = DateComponents()
-            comps.hour = hour
-            comps.minute = minute
-            if let date = Calendar.current.date(from: comps) {
-                self.selectedDate = date
-            }
-        }) {
-            Text(name)
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color(NSColor.quaternaryLabelColor).opacity(0.6))
-                )
-                .foregroundColor(.primary)
+    private func dayButton(_ day: Int) -> some View {
+        let isOn = draft.repeatDays.contains(day)
+        return Button {
+            draft.repeatDays = isOn ? draft.repeatDays.filter { $0 != day } : (draft.repeatDays + [day]).sorted()
+        } label: {
+            Text(Self.weekdays[day - 1].prefix(1))
+                .font(.callout.weight(.semibold))
+                .frame(width: 30, height: 30)
+                .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .background(isOn ? AnyShapeStyle(Color.brand) : AnyShapeStyle(.quaternary), in: .circle)
+                .contentShape(.circle)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Self.weekdays[day - 1])
+        .help(Self.weekdays[day - 1])
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
     
-    private var timePickerSection: some View {
-        VStack(spacing: 8) {
-            Text("Alarm Time")
-                .font(.headline)
-            
-            DatePicker(
-                "",
-                selection: $selectedDate,
-                displayedComponents: .hourAndMinute
-            )
-            .datePickerStyle(.stepperField)
-            .labelsHidden()
-            .font(.system(size: 28, weight: .bold, design: .rounded))
-            .padding(.vertical, 4)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-    }
-    
-    private var titleAndDescriptionSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Alarm Details")
-                .font(.headline)
-            
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Label / Title")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                TextField("e.g. Wake Up & Exercise", text: $title)
-                    .textFieldStyle(.roundedBorder)
+    private var soundSection: some View {
+        Section("Sound") {
+            Picker("Ringtone", selection: $draft.soundType) {
+                ForEach(SoundType.allCases) { Text($0.displayName).tag($0) }
             }
-            
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Description (Shown fullscreen & spoken aloud)")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    if singVoiceEnabled {
-                        Text("🗣️ Will be spoken")
-                            .font(.caption)
-                            .foregroundColor(.red)
-                    }
+            if draft.soundType == .customAudio {
+                Picker("Audio file", selection: customSound) {
+                    Text("None").tag("")
+                    ForEach(selectableSounds) { Text($0.name).tag($0.path) }
                 }
-                
-                TextField("e.g. Get out of bed, drink water, and conquer your goals!", text: $description)
-                    .textFieldStyle(.roundedBorder)
+                if let audioError {
+                    Text(audioError).foregroundStyle(.red)
+                }
             }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-    }
-    
-    private var repeatDaysSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Repeat Schedule")
-                    .font(.headline)
-                Spacer()
-                // Quick preset buttons
-                Button("Weekdays") {
-                    repeatDays = [2, 3, 4, 5, 6]
+                Button("Play") { audio.previewSound(draft.soundType, customPath: draft.customSoundPath) }
+                    .disabled(draft.soundType == .customAudio && draft.customSoundPath == nil)
+                if draft.soundType == .customAudio {
+                    Button("Add Audio File…") { isChoosingFile = true }
                 }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                
-                Button("Daily") {
-                    repeatDays = [1, 2, 3, 4, 5, 6, 7]
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                
-                Button("Once") {
-                    repeatDays = []
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
             }
-            
-            HStack(spacing: 8) {
-                ForEach(weekdays, id: \.0) { day in
-                    let isSelected = repeatDays.contains(day.0)
-                    Button(action: {
-                        if isSelected {
-                            repeatDays.remove(day.0)
-                        } else {
-                            repeatDays.insert(day.0)
+            Toggle(isOn: $draft.volumeBlast) {
+                Text("Ring at full volume")
+                Text("Holds the Mac at 100% until the alarm stops, then restores your volume.")
+            }
+        }
+    }
+    
+    private var customSound: Binding<String> {
+        Binding {
+            draft.customSoundPath ?? ""
+        } set: { path in
+            draft.customSoundPath = path.isEmpty ? nil : path
+            draft.customSoundName = audio.customSounds.first { $0.path == path }?.name
+        }
+    }
+    
+    /// Includes the current file even if it's gone, so the picker can still show it.
+    private var selectableSounds: [CustomSoundFile] {
+        guard let path = draft.customSoundPath, !audio.customSounds.contains(where: { $0.path == path }) else { return audio.customSounds }
+        return audio.customSounds + [CustomSoundFile(name: "\(draft.effectiveSoundDisplayName) (missing)", path: path)]
+    }
+    
+    private var voiceSection: some View {
+        Section("Voice") {
+            Toggle("Read the alarm out loud", isOn: $draft.singVoiceEnabled)
+            if draft.singVoiceEnabled {
+                Picker("Voice", selection: voice) {
+                    Text("System default").tag("")
+                    ForEach(voiceGroups, id: \.name) { group in
+                        Section(group.name) {
+                            ForEach(group.voices) { Text($0.displayLabel).tag($0.id) }
                         }
-                    }) {
-                        Text(day.1)
-                            .font(.system(size: 13, weight: isSelected ? .bold : .medium))
-                            .frame(maxWidth: .infinity, minHeight: 36)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(isSelected ? Color.red : Color(NSColor.quaternaryLabelColor))
-                            )
-                            .foregroundColor(isSelected ? .white : .primary)
                     }
-                    .buttonStyle(.plain)
                 }
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-    }
-    
-    private var filteredVoices: [VoiceOption] {
-        switch voiceGenderFilter {
-        case "Male":
-            let m = availableVoices.filter { $0.gender == "Male" }
-            return m.isEmpty ? availableVoices : m
-        case "Female":
-            let f = availableVoices.filter { $0.gender == "Female" }
-            return f.isEmpty ? availableVoices : f
-        case "Musical":
-            let n = availableVoices.filter { $0.gender == "Musical / Novelty" }
-            return n.isEmpty ? availableVoices : n
-        default:
-            return availableVoices
-        }
-    }
-    
-    private var soundAndVoiceSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Audio & Singing Engine")
-                .font(.headline)
-            
-            // Sound Type Picker & Custom Audio
-            VStack(alignment: .leading, spacing: 10) {
+                Slider(value: $draft.voicePitch, in: 0.75...1.35) { Text("Pitch") }
+                Slider(value: $draft.voiceRate, in: 0.35...0.65) { Text("Speed") }
+                Toggle(isOn: $draft.sarcasticSnoozeEnabled) {
+                    Text("Get sarcastic when I’m late")
+                    Text("After repeated snoozes, or five minutes past the time.")
+                }
                 HStack {
-                    Text("Ringtone Sound")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Button(action: {
-                        chooseCustomAudioFile()
-                    }) {
-                        Label("Add Custom Audio...", systemImage: "folder.badge.plus")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                
-                HStack(spacing: 12) {
-                    Picker("", selection: $soundType) {
-                        ForEach(SoundType.allCases) { sound in
-                            Text(sound.displayName).tag(sound)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    
-                    Button(action: {
-                        audioEngine.previewSound(
-                            soundType,
-                            customSoundPath: customSoundPath.isEmpty ? nil : customSoundPath
-                        )
-                    }) {
-                        Label("Preview", systemImage: "play.fill")
-                    }
-                    .buttonStyle(.bordered)
-                }
-                
-                if soundType == .customAudio {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if !audioEngine.customSounds.isEmpty {
-                            HStack(spacing: 8) {
-                                Text("Saved Audio:")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Picker("", selection: Binding(
-                                    get: { customSoundPath },
-                                    set: { newPath in
-                                        customSoundPath = newPath
-                                        if let match = audioEngine.customSounds.first(where: { $0.path == newPath }) {
-                                            customSoundName = match.name
-                                        } else {
-                                            customSoundName = URL(fileURLWithPath: newPath).lastPathComponent
-                                        }
-                                    }
-                                )) {
-                                    if customSoundPath.isEmpty {
-                                        Text("Select a file...").tag("")
-                                    }
-                                    ForEach(audioEngine.customSounds) { file in
-                                        Text(file.name).tag(file.path)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                                
-                                Button("Browse...") {
-                                    chooseCustomAudioFile()
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                        } else {
-                            HStack(spacing: 10) {
-                                Image(systemName: "music.quarternote.3")
-                                    .foregroundColor(.red)
-                                Text(customSoundName.isEmpty ? "No custom audio file selected yet" : customSoundName)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundColor(customSoundName.isEmpty ? .secondary : .primary)
-                                Spacer()
-                                Button("Choose Audio File...") {
-                                    chooseCustomAudioFile()
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(.red)
-                                .controlSize(.small)
-                            }
-                        }
-                        
-                        if !customSoundName.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.green)
-                                    .font(.caption)
-                                Text("Active file: \(customSoundName)")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        
-                        if let err = customAudioError {
-                            Text(err)
-                                .font(.caption)
-                                .foregroundColor(.red)
-                        }
-                    }
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(Color(NSColor.windowBackgroundColor).opacity(0.6))
-                    )
-                }
-            }
-            
-            Divider()
-            
-            // Sing Description Switch & Customizable Voice Controls
-            VStack(alignment: .leading, spacing: 12) {
-                Toggle(isOn: $singVoiceEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Sing / Announce Description Aloud")
-                            .font(.body.weight(.medium))
-                        Text("Reads out the current time, alarm title, and description using your chosen voice")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                    Button("Preview Voice") { audio.previewAnnouncement(for: withTime(draft)) }
+                    if draft.sarcasticSnoozeEnabled {
+                        Button("Preview Sarcasm") { audio.previewAnnouncement(for: withTime(draft), roast: true) }
                     }
                 }
-                .toggleStyle(.switch)
-                
-                if singVoiceEnabled {
-                    VStack(alignment: .leading, spacing: 12) {
-                        // Voice Category Filter (All / Male / Female / Musical)
-                        HStack {
-                            Text("Voice Style")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Picker("", selection: $voiceGenderFilter) {
-                                Text("All").tag("All")
-                                Text("Male").tag("Male")
-                                Text("Female").tag("Female")
-                                Text("Musical").tag("Musical")
-                            }
-                            .pickerStyle(.segmented)
-                            .frame(width: 260)
-                            .onChange(of: voiceGenderFilter) { _, _ in
-                                let currentList = filteredVoices
-                                if !currentList.contains(where: { $0.id == voiceIdentifier }),
-                                   let first = currentList.first {
-                                    voiceIdentifier = first.id
-                                }
-                            }
-                        }
-                        
-                        // Specific Voice Picker
-                        HStack(spacing: 8) {
-                            Text("Speaker Voice")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Picker("", selection: $voiceIdentifier) {
-                                Text("System Default (Natural)").tag("")
-                                ForEach(filteredVoices) { voice in
-                                    Text(voice.displayLabel).tag(voice.id)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                        }
-                        
-                        // Pitch & Speed Sliders
-                        HStack(spacing: 16) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text("Pitch")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                    Spacer()
-                                    Text(String(format: "%.2fx", voicePitch))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundColor(.secondary)
-                                }
-                                Slider(value: $voicePitch, in: 0.75...1.35, step: 0.05)
-                            }
-                            
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text("Speed")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                    Spacer()
-                                    Text(String(format: "%.2fx", voiceRate))
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundColor(.secondary)
-                                }
-                                Slider(value: $voiceRate, in: 0.35...0.65, step: 0.02)
-                            }
-                            
-                            Button("Reset") {
-                                voicePitch = 1.0
-                                voiceRate = 0.50
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                        }
-                        
-                        Divider()
-                        
-                        Toggle(isOn: $sarcasticSnoozeEnabled) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Sarcastic Overdue Callouts")
-                                    .font(.subheadline.weight(.medium))
-                                Text("When snoozed repeatedly or 5+ mins overdue, picks a random sarcastic roast to call out laziness")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                        .toggleStyle(.switch)
-                        
-                        HStack(spacing: 10) {
-                            Button(action: {
-                                audioEngine.previewVoice(
-                                    text: description.isEmpty ? title : description,
-                                    voiceIdentifier: voiceIdentifier.isEmpty ? nil : voiceIdentifier,
-                                    rate: voiceRate,
-                                    pitch: voicePitch
-                                )
-                            }) {
-                                Label("Preview Spoken Voice", systemImage: "waveform.badge.mic")
-                            }
-                            .buttonStyle(.bordered)
-                            
-                            if sarcasticSnoozeEnabled {
-                                Button(action: {
-                                    let formatter = DateFormatter()
-                                    formatter.dateFormat = "h:mm a"
-                                    let schedStr = formatter.string(from: selectedDate)
-                                    audioEngine.previewSarcasticVoice(
-                                        title: title,
-                                        description: description,
-                                        scheduledTime: schedStr,
-                                        voiceIdentifier: voiceIdentifier.isEmpty ? nil : voiceIdentifier,
-                                        rate: voiceRate,
-                                        pitch: voicePitch
-                                    )
-                                }) {
-                                    Label("Preview Sarcastic Roast", systemImage: "flame.fill")
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                    }
-                    .padding(12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(Color(NSColor.windowBackgroundColor).opacity(0.6))
-                    )
-                }
-            }
-            
-            Divider()
-            
-            // Max Volume Blast Switch
-            Toggle(isOn: $volumeBlast) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("100% Maximum Volume Blast")
-                        .font(.body.weight(.medium))
-                    Text("Automatically sets Mac system volume to 100% when ringing and restores after dismiss")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-            .toggleStyle(.switch)
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-    }
-    
-    private func chooseCustomAudioFile() {
-        customAudioError = nil
-        let panel = NSOpenPanel()
-        panel.title = "Choose Custom Alarm Audio"
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        panel.allowedContentTypes = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
-        
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                let imported = try audioEngine.importCustomSound(from: url)
-                self.customSoundPath = imported.path
-                self.customSoundName = imported.name
-                self.soundType = .customAudio
-                audioEngine.previewSound(.customAudio, customSoundPath: imported.path)
-            } catch {
-                self.customAudioError = "Could not load audio file: \(error.localizedDescription)"
             }
         }
     }
     
-    private var challengeAndSnoozeSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Dismissal & Snooze")
-                .font(.headline)
-            
-            // Challenge type
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Wake-Up Dismiss Requirement")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                
-                Picker("", selection: $challengeType) {
-                    ForEach(ChallengeType.allCases) { item in
-                        Text(item.displayName).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
-                
-                Text(challengeType.descriptionText)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            
-            Divider()
-            
-            // Snooze time
-            HStack {
-                Text("Snooze Duration")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                Spacer()
-                Picker("", selection: $snoozeMinutes) {
-                    Text("5 Minutes").tag(5)
-                    Text("9 Minutes (Standard)").tag(9)
-                    Text("15 Minutes").tag(15)
-                    Text("20 Minutes").tag(20)
-                }
-                .frame(width: 180)
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
+    private var voice: Binding<String> {
+        Binding { draft.voiceIdentifier ?? "" } set: { draft.voiceIdentifier = $0.isEmpty ? nil : $0 }
     }
     
-    // MARK: - Save Logic
+    private var voiceGroups: [(name: String, voices: [VoiceOption])] {
+        var groups: [(name: String, voices: [VoiceOption])] = ["Female", "Male", "Natural", "Musical / Novelty"].compactMap { gender in
+            let matching = voices.filter { $0.gender == gender }
+            return matching.isEmpty ? nil : (gender, matching)
+        }
+        // Until the list loads, or if the voice isn't installed here, keep the selection valid.
+        if let id = draft.voiceIdentifier, !voices.contains(where: { $0.id == id }) {
+            groups.append(("Current", [VoiceOption(id: id, name: "Current voice", language: "", regionLabel: "not installed", gender: "Custom", isQualityEnhanced: false)]))
+        }
+        return groups
+    }
     
-    private func setupInitialValues() {
-        audioEngine.refreshCustomSounds()
-        availableVoices = AudioEngine.availableVoiceOptions()
-        
-        if let alarm = alarmToEdit {
-            title = alarm.title
-            description = alarm.description
-            soundType = alarm.soundType
-            customSoundPath = alarm.customSoundPath ?? ""
-            customSoundName = alarm.customSoundName ?? (alarm.customSoundPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")
-            singVoiceEnabled = alarm.singVoiceEnabled
-            sarcasticSnoozeEnabled = alarm.sarcasticSnoozeEnabled
-            voiceIdentifier = alarm.voiceIdentifier ?? ""
-            voiceRate = alarm.voiceRate
-            voicePitch = alarm.voicePitch
-            volumeBlast = alarm.volumeBlast
-            challengeType = alarm.challengeType
-            snoozeMinutes = alarm.snoozeMinutes
-            repeatDays = Set(alarm.repeatDays)
-            
-            var comps = DateComponents()
-            comps.hour = alarm.hour
-            comps.minute = alarm.minute
-            if let date = Calendar.current.date(from: comps) {
-                selectedDate = date
+    private var stopSection: some View {
+        Section("Stopping the alarm") {
+            Picker("To stop it", selection: $draft.challengeType) {
+                Text("Click a button").tag(ChallengeType.instantClick)
+                Text("Hold a button for 3 seconds").tag(ChallengeType.holdToDismiss)
+                Text("Solve math problems").tag(ChallengeType.mathChallenge)
             }
+            if draft.challengeType == .mathChallenge {
+                Picker("Difficulty", selection: $draft.mathDifficulty) {
+                    ForEach(MathDifficulty.allCases) { Text($0.displayName).tag($0) }
+                }
+                Stepper(value: $draft.mathProblemCount, in: 1...10) {
+                    LabeledContent("Problems in a row", value: "\(draft.mathProblemCount)")
+                }
+            }
+            Toggle("Allow snoozing", isOn: $draft.snoozeEnabled)
+            if draft.snoozeEnabled {
+                Stepper(value: $draft.snoozeMinutes, in: 1...60) {
+                    LabeledContent("Snooze for", value: "\(draft.snoozeMinutes) min")
+                }
+            }
+        }
+    }
+    
+    // MARK: - Presets
+    
+    private var presetsMenu: some View {
+        Menu("Start From…") {
+            Button("Morning Wake-Up") {
+                apply(7, 30, "Morning Wake Up", "Rise and shine! Time to conquer the day with high energy!", .digitalBeep, [2, 3, 4, 5, 6])
+            }
+            Button("Deep Focus Sprint") {
+                apply(11, 0, "Deep Focus Sprint Complete", "Great focus session! Stand up, stretch, and rest your eyes.", .harmoniousWake, [2, 3, 4, 5, 6])
+            }
+            Button("Heavy Sleeper") {
+                apply(6, 30, "Wake Up Right Now!", "Get out of bed immediately! Solve the problems to turn this off!", .emergencySiren, Array(1...7))
+                draft.challengeType = .mathChallenge
+                draft.mathDifficulty = .hard
+                draft.mathProblemCount = 3
+                draft.snoozeEnabled = false
+            }
+            Button("Daily Medicine") {
+                apply(9, 0, "Take Daily Medication", "Time to take your vitamins and prescribed medication.", .twinBell, Array(1...7))
+            }
+        }
+        .fixedSize()
+    }
+    
+    private func apply(_ hour: Int, _ minute: Int, _ title: String, _ description: String, _ sound: SoundType, _ days: [Int]) {
+        draft = AlarmItem(id: draft.id, title: title, description: description, hour: hour, minute: minute, repeatDays: days, soundType: sound)
+        time = Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? time
+    }
+    
+    // MARK: - Saving
+    
+    private func withTime(_ alarm: AlarmItem) -> AlarmItem {
+        var alarm = alarm
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: time)
+        alarm.hour = parts.hour ?? alarm.hour
+        alarm.minute = parts.minute ?? alarm.minute
+        return alarm
+    }
+    
+    private func save() {
+        var alarm = withTime(draft)
+        alarm.title = alarm.title.trimmingCharacters(in: .whitespaces)
+        if alarm.title.isEmpty { alarm.title = "Alarm" }
+        alarm.description = alarm.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if alarm.soundType == .customAudio, alarm.customSoundPath == nil { alarm.soundType = .digitalBeep }
+        if original == nil {
+            AlarmStore.shared.addAlarm(alarm)
         } else {
-            // Default 15 minutes in the future for quick testing
-            selectedDate = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date()
-            if let firstCustom = audioEngine.customSounds.first {
-                customSoundPath = firstCustom.path
-                customSoundName = firstCustom.name
-            }
+            AlarmStore.shared.saveEdits(alarm)
         }
+        dismiss()
     }
     
-    private func saveAlarm() {
-        let calendar = Calendar.current
-        let hour = calendar.component(.hour, from: selectedDate)
-        let minute = calendar.component(.minute, from: selectedDate)
-        
-        let finalTitle = title.trimmingCharacters(in: .whitespaces).isEmpty ? "Alarm" : title.trimmingCharacters(in: .whitespaces)
-        let resolvedSoundType: SoundType = (soundType == .customAudio && customSoundPath.isEmpty) ? .digitalBeep : soundType
-        
-        let newAlarm = AlarmItem(
-            id: alarmToEdit?.id ?? UUID(),
-            title: finalTitle,
-            description: description.trimmingCharacters(in: .whitespaces),
-            hour: hour,
-            minute: minute,
-            repeatDays: Array(repeatDays).sorted(),
-            isEnabled: true,
-            soundType: resolvedSoundType,
-            customSoundPath: resolvedSoundType == .customAudio ? customSoundPath : nil,
-            customSoundName: resolvedSoundType == .customAudio ? customSoundName : nil,
-            singVoiceEnabled: singVoiceEnabled,
-            voiceIdentifier: voiceIdentifier.isEmpty ? nil : voiceIdentifier,
-            voiceRate: voiceRate,
-            voicePitch: voicePitch,
-            volumeBlast: volumeBlast,
-            challengeType: challengeType,
-            snoozeMinutes: snoozeMinutes,
-            snoozeCount: alarmToEdit?.snoozeCount ?? 0,
-            sarcasticSnoozeEnabled: sarcasticSnoozeEnabled
-        )
-        
-        audioEngine.stopRinging()
-        onSave(newAlarm)
-        dismiss()
+    private func importSound(_ result: Result<URL, any Error>) {
+        do {
+            let file = try audio.importCustomSound(from: result.get())
+            draft.customSoundPath = file.path
+            draft.customSoundName = file.name
+            audioError = nil
+            audio.previewSound(.customAudio, customPath: file.path)
+        } catch {
+            audioError = "That file can’t be played: \(error.localizedDescription)"
+        }
     }
 }
