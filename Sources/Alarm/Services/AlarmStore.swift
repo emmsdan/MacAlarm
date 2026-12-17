@@ -50,6 +50,7 @@ public final class AlarmStore: ObservableObject {
     private var timer: Timer?
     /// When the current run of back-to-back alarms started ringing.
     private var busySince: Date?
+    private var asleepSince: Date?
     /// Keeps App Nap from delaying the timer.
     private var activity: (any NSObjectProtocol)?
     private let idleSleep = SleepAssertion(.system)
@@ -73,6 +74,7 @@ public final class AlarmStore: ObservableObject {
     /// Starts watching the clock. Tests leave this out and call `checkAlarms()` themselves.
     public func startScheduling() {
         let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(workspaceWillSleep), name: NSWorkspace.willSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(workspaceDidWake), name: NSWorkspace.didWakeNotification, object: nil)
         for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(clockMayHaveJumped), name: name, object: nil)
@@ -84,13 +86,25 @@ public final class AlarmStore: ObservableObject {
         Task { @MainActor in self.checkAlarms() }
     }
     
-    @objc private nonisolated func workspaceDidWake() {
-        Task { @MainActor in self.macDidWake() }
+    // Delivered on the main thread; handled at once, as the Mac may sleep before a task runs.
+    @objc private nonisolated func workspaceWillSleep() {
+        MainActor.assumeIsolated { macWillSleep() }
     }
     
-    /// Time spent asleep isn't time spent ringing: alarms missed meanwhile are judged from now.
+    @objc private nonisolated func workspaceDidWake() {
+        MainActor.assumeIsolated { macDidWake() }
+    }
+    
+    func macWillSleep() {
+        asleepSince = clock()
+    }
+    
+    /// Time spent asleep isn't time spent ringing, so it doesn't extend how late alarms may be.
     func macDidWake() {
-        if busySince != nil { busySince = clock() }
+        if let busy = busySince, let asleep = asleepSince {
+            busySince = busy.addingTimeInterval(max(0, clock().timeIntervalSince(asleep)))
+        }
+        asleepSince = nil
         checkAlarms()
     }
     

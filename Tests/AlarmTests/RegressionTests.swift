@@ -134,10 +134,24 @@ struct RegressionTests {
             bench.store.addAlarm(AlarmItem(title: "\(hour)h", hour: hour, minute: 30, repeatDays: [2]))
         }
         bench.advance(to: date(2, 7, 30))
+        bench.store.macWillSleep()
         bench.now = date(2, 20, 0)
         bench.store.macDidWake()
         bench.store.dismissCurrentlyRinging()
         #expect(bench.presenter.started == ["7h"])
+    }
+
+    @Test func aShortSleepDoesNotDropAnAlarmWaitingItsTurn() {
+        let bench = Bench(at: date(2, 7, 0))
+        bench.store.addAlarm(AlarmItem(title: "A", hour: 7, minute: 30))
+        bench.store.addTimer(title: "Pills", description: "", minutes: 35)
+        bench.advance(to: date(2, 7, 30))
+        bench.now = date(2, 8, 10)
+        bench.store.macWillSleep()
+        bench.now = date(2, 8, 11)
+        bench.store.macDidWake()
+        bench.store.dismissCurrentlyRinging()
+        #expect(bench.presenter.started == ["A", "Pills"])
     }
 
     @Test func savingADeletedAlarmDoesNotReviveItsSnooze() {
