@@ -55,6 +55,7 @@ struct AlarmPersistence {
         for index in alarms.indices where alarms[index].updatedAt == nil {
             alarms[index].updatedAt = modified ?? Date()
         }
+        for index in alarms.indices { alarms[index].lacksNewerSettings = false }
         return .loaded(alarms)
     }
     

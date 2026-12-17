@@ -24,9 +24,12 @@ public enum AlarmSchedule {
     }
     
     /// The moment the alarm should already be ringing for, or `nil` if it isn't due.
-    public static func dueDate(for alarm: AlarmItem, at now: Date, calendar: Calendar = .current) -> Date? {
+    /// - Parameter busySince: when another alarm started ringing; waiting for it doesn't count as late.
+    public static func dueDate(
+        for alarm: AlarmItem, at now: Date, busySince: Date? = nil, calendar: Calendar = .current
+    ) -> Date? {
         guard alarm.isEnabled else { return nil }
-        let oldest = now.addingTimeInterval(-lateTolerance)
+        let oldest = min(now, busySince ?? now).addingTimeInterval(-lateTolerance)
         
         if alarm.isSnoozed, let until = alarm.snoozeUntil {
             return (oldest...now).contains(until) ? until : nil
@@ -43,14 +46,13 @@ public enum AlarmSchedule {
             .first { (oldest...now).contains($0) && $0 > handledUntil }
     }
     
-    /// A snooze or timer whose moment went by so long ago that ringing makes no sense anymore.
-    public static func isExpired(_ alarm: AlarmItem, at now: Date) -> Bool {
-        guard alarm.isEnabled else { return false }
-        let oldest = now.addingTimeInterval(-lateTolerance)
-        if alarm.isSnoozed {
-            return alarm.snoozeUntil.map { $0 < oldest } ?? true
-        }
-        return alarm.fireDate.map { $0 < oldest } ?? false
+    /// For a snooze or timer that went by so long ago that ringing makes no sense anymore: the
+    /// moment it should have rung.
+    public static func expiry(of alarm: AlarmItem, at now: Date, busySince: Date? = nil) -> Date? {
+        guard alarm.isEnabled else { return nil }
+        let oldest = min(now, busySince ?? now).addingTimeInterval(-lateTolerance)
+        let moment = alarm.isSnoozed ? (alarm.snoozeUntil ?? .distantPast) : alarm.fireDate
+        return moment.flatMap { $0 < oldest ? $0 : nil }
     }
     
     private static func occurrence(of alarm: AlarmItem, dayOffset: Int, from now: Date, calendar: Calendar) -> Date? {

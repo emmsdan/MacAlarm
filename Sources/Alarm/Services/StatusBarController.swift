@@ -86,6 +86,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         
         let submenu = NSMenu()
         submenu.autoenablesItems = false
+        item.submenu = submenu
+        if alarm.isTimer {
+            submenu.addItem(action("Cancel Timer") { [store] in store.deleteAlarm(id: alarm.id) })
+            return item
+        }
         submenu.addItem(action(alarm.isEnabled ? "Turn Off" : "Turn On") { [store] in store.toggleAlarm(id: alarm.id) })
         submenu.addItem(action("Edit…") { [router] in
             router.showMainWindow()
@@ -96,7 +101,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             router.showMainWindow()
             router.alarmToDelete = alarm
         })
-        item.submenu = submenu
         return item
     }
     

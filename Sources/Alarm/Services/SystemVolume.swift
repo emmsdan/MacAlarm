@@ -14,6 +14,8 @@ final class SystemVolume {
     
     private var originals: [AudioDeviceID: Original] = [:]
     private var isForcing = false
+    /// What was just put back. When alarms ring back to back the device may not report it yet.
+    private var justRestored: (originals: [AudioDeviceID: Original], at: Date)?
     
     private static let systemObject = AudioObjectID(kAudioObjectSystemObject)
     private static let defaultOutput = address(kAudioHardwarePropertyDefaultOutputDevice, scope: kAudioObjectPropertyScopeGlobal)
@@ -43,6 +45,7 @@ final class SystemVolume {
             if let volume = original.volume { Self.write(volume, to: Self.volume, of: device) }
             if let muted = original.muted { Self.write(muted, to: Self.mute, of: device) }
         }
+        justRestored = (originals, Date())
         originals = [:]
     }
     
@@ -52,7 +55,8 @@ final class SystemVolume {
         let muted: UInt32? = Self.read(Self.mute, of: device)
         
         if originals[device] == nil {
-            originals[device] = Original(volume: volume, muted: muted)
+            let recent = justRestored.flatMap { $0.at.timeIntervalSinceNow > -2 ? $0.originals[device] : nil }
+            originals[device] = recent ?? Original(volume: volume, muted: muted)
             listen(to: Self.volume, on: device)
             listen(to: Self.mute, on: device)
         }

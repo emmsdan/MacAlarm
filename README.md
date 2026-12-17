@@ -10,7 +10,7 @@ A native macOS application designed to work like a phone alarm: it **blocks the 
 
 1. **Fullscreen Screen-Lock Overlay**
    - Uses `CGShieldingWindowLevel` to float above **all** windows, spaces, the macOS Dock, and the Menu Bar.
-   - For multi-monitor setups, companion displays show a dark ambient blackout screen so you cannot look away.
+   - For multi-monitor setups, the other displays are covered too, so you cannot look away.
    - Prevents display and system sleep while ringing (`IOPMAssertionCreateWithName`).
    - Esc, ⌘Q, ⌘Tab and the menu bar are no way around it: the alarm has to be dismissed or snoozed on screen.
 
@@ -28,18 +28,18 @@ A native macOS application designed to work like a phone alarm: it **blocks the 
    - **Alarms**: What rings next, and every alarm with its toggle.
    - **Timers**: 1-click power naps (20m), Pomodoro sprints (25m), deep work (45m), short recharges (5m), or any custom length.
    - **Settings**: Open at login, keep the Mac awake for upcoming alarms, and sync between devices.
-   - **One-Tap Presets**: Quick chips for Morning Wake-Up, Deep Focus, Heavy Sleeper, and Daily Medicine.
+   - **Presets**: The editor's “Start From…” menu has Morning Wake-Up, Deep Focus, Heavy Sleeper (three hard problems, no snooze), and Daily Medicine.
    - **Voice Preview**: Listen to how your custom alarm message sounds in the editor.
 
 4. **Wake-Up Dismiss Requirements**
    - **Standard Dismiss**: High-contrast button.
    - **Hold 3 Seconds**: Requires holding down the button for 3 uninterrupted seconds with progress fill.
    - **Solve Math Problems**: 1 to 10 problems in a row, easy (`28 + 19`) or hard (`17 × 12 + 48`). A wrong answer starts over.
-   - **Snooze**: One click or Spacebar, for as long as you choose, or turned off entirely for that alarm.
+   - **Snooze**: One click or Spacebar (keys work two seconds after the alarm appears), for as long as you choose, or turned off entirely for that alarm.
 
 5. **Dependable**
    - Alarms ring up to 30 minutes late if the Mac was asleep at the scheduled time.
-   - Optionally prevents idle sleep in the 12 hours before an alarm. A Mac with its lid closed still sleeps, and alarms only ring while the app is running.
+   - Can prevent idle sleep in the 12 hours before an alarm (off by default, as it uses battery). A Mac with its lid closed still sleeps, and alarms only ring while the app is running.
 
 6. **Cloud Synchronization (Environment-Driven)**
    - **Seamless Device Sync**: Users simply enter their email address to synchronize alarms across devices.

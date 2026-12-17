@@ -74,9 +74,15 @@ struct AlarmEditView: View {
                 }
             }
         } footer: {
-            Text(draft.repeatDays.isEmpty ? "Rings once, then turns off." : draft.repeatDaysSummary)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 14) {
+                Text(draft.repeatDays.isEmpty ? "Rings once, then turns off." : draft.repeatDaysSummary)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Weekdays") { draft.repeatDays = Array(2...6) }
+                Button("Every Day") { draft.repeatDays = Array(1...7) }
+                Button("Once") { draft.repeatDays = [] }
+            }
+            .buttonStyle(.link)
         }
     }
     
@@ -254,19 +260,10 @@ struct AlarmEditView: View {
         if alarm.title.isEmpty { alarm.title = "Alarm" }
         alarm.description = alarm.description.trimmingCharacters(in: .whitespacesAndNewlines)
         if alarm.soundType == .customAudio, alarm.customSoundPath == nil { alarm.soundType = .digitalBeep }
-        alarm.isEnabled = true
-        
-        if let original {
-            // A new time or schedule replaces a pending snooze, and turns a timer into an alarm.
-            if (alarm.hour, alarm.minute) != (original.hour, original.minute) || alarm.repeatDays != original.repeatDays {
-                alarm.isSnoozed = false
-                alarm.snoozeUntil = nil
-                alarm.snoozeCount = 0
-                alarm.fireDate = nil
-            }
-            AlarmStore.shared.updateAlarm(alarm)
-        } else {
+        if original == nil {
             AlarmStore.shared.addAlarm(alarm)
+        } else {
+            AlarmStore.shared.saveEdits(alarm)
         }
         dismiss()
     }

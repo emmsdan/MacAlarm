@@ -133,6 +133,8 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
     public var updatedAt: Date?
     /// Exact moment a timer goes off. `nil` for regular alarms, which follow `hour`/`minute`.
     public var fireDate: Date?
+    /// Decoded from a version that doesn't know the settings listed in `adoptingNewerSettings(from:)`.
+    var lacksNewerSettings = false
     
     enum CodingKeys: String, CodingKey {
         case id
@@ -248,12 +250,32 @@ public struct AlarmItem: Identifiable, Codable, Equatable, Sendable {
         self.snoozeEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .snoozeEnabled)) ?? true
         self.snoozeMinutes = min(120, max(1, (try? container.decodeIfPresent(Int.self, forKey: .snoozeMinutes)) ?? 9))
         self.isSnoozed = (try? container.decodeIfPresent(Bool.self, forKey: .isSnoozed)) ?? false
-        self.snoozeUntil = try? container.decodeIfPresent(Date.self, forKey: .snoozeUntil)
-        self.snoozeCount = (try? container.decodeIfPresent(Int.self, forKey: .snoozeCount)) ?? 0
+        self.snoozeUntil = (try? container.decodeIfPresent(Date.self, forKey: .snoozeUntil)).map(Self.withinAYear)
+        self.snoozeCount = min(1000, max(0, (try? container.decodeIfPresent(Int.self, forKey: .snoozeCount)) ?? 0))
         self.sarcasticSnoozeEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .sarcasticSnoozeEnabled)) ?? true
         self.lastTriggeredDate = try? container.decodeIfPresent(Date.self, forKey: .lastTriggeredDate)
         self.updatedAt = try? container.decodeIfPresent(Date.self, forKey: .updatedAt)
-        self.fireDate = try? container.decodeIfPresent(Date.self, forKey: .fireDate)
+        self.fireDate = (try? container.decodeIfPresent(Date.self, forKey: .fireDate)).map(Self.withinAYear)
+        self.lacksNewerSettings = !container.contains(.snoozeEnabled)
+    }
+    
+    private static func withinAYear(_ date: Date) -> Date {
+        let year: TimeInterval = 366 * 24 * 3600
+        return min(Date(timeIntervalSinceNow: year), max(Date(timeIntervalSinceNow: -year), date))
+    }
+    
+    /// Fills in what an older version left out when it sent back an alarm this Mac already knows.
+    func adoptingNewerSettings(from known: AlarmItem) -> AlarmItem {
+        guard lacksNewerSettings else { return self }
+        var alarm = self
+        alarm.lacksNewerSettings = false
+        alarm.mathProblemCount = known.mathProblemCount
+        alarm.mathDifficulty = known.mathDifficulty
+        alarm.snoozeEnabled = known.snoozeEnabled
+        if isEnabled, (hour, minute) == (known.hour, known.minute) { alarm.fireDate = known.fireDate }
+        // Just newer than the incomplete copy, so the complete one wins on every device.
+        alarm.updatedAt = safeUpdatedAt.addingTimeInterval(0.001)
+        return alarm
     }
     
     public func overdueMinutes(from currentDate: Date = Date()) -> Int {

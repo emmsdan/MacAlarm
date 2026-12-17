@@ -27,7 +27,7 @@ public final class AlarmStore: ObservableObject {
     public private(set) var deletedAlarmIds: [String: TimeInterval] = [:]
     /// Keeps the Mac from idle-sleeping through an upcoming alarm.
     public var keepsMacAwake: Bool {
-        get { UserDefaults.standard.object(forKey: Self.keepAwakeKey) as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: Self.keepAwakeKey) as? Bool ?? false }
         set {
             objectWillChange.send()
             UserDefaults.standard.set(newValue, forKey: Self.keepAwakeKey)
@@ -48,6 +48,10 @@ public final class AlarmStore: ObservableObject {
     private let clock: () -> Date
     private let isLive: Bool
     private var timer: Timer?
+    /// When the current run of back-to-back alarms started ringing.
+    private var busySince: Date?
+    /// Keeps App Nap from delaying the timer.
+    private var activity: (any NSObjectProtocol)?
     private let idleSleep = SleepAssertion(.system)
     
     /// - Parameters:
@@ -89,7 +93,7 @@ public final class AlarmStore: ObservableObject {
         retireExpired(at: now)
         
         let due = alarms.indices
-            .compactMap { index in AlarmSchedule.dueDate(for: alarms[index], at: now).map { (index, $0) } }
+            .compactMap { index in AlarmSchedule.dueDate(for: alarms[index], at: now, busySince: busySince).map { (index, $0) } }
             .min { $0.1 < $1.1 }
         
         if let (index, _) = due {
@@ -99,7 +103,10 @@ public final class AlarmStore: ObservableObject {
             alarms[index].lastTriggeredDate = now
             if !wasSnoozed { alarms[index].snoozeCount = 0 }
             save()
+            busySince = busySince ?? now
             ring(alarms[index])
+        } else {
+            busySince = nil
         }
         armTimer(at: now)
     }
@@ -110,6 +117,9 @@ public final class AlarmStore: ObservableObject {
         guard isLive else { return }
         updateIdleSleepAssertion(at: now)
         guard currentlyRingingAlarm == nil, let next = nextUpcomingAlarm?.triggerDate else { return }
+        activity = activity ?? ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep, reason: "Waiting for the next alarm"
+        )
         
         let wait = min(Self.longestWait, max(0.01, next.timeIntervalSince(now)))
         let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
@@ -131,10 +141,13 @@ public final class AlarmStore: ObservableObject {
     }
     
     private func retireExpired(at now: Date) {
-        let expired = alarms.filter { AlarmSchedule.isExpired($0, at: now) }
+        let expired = alarms.compactMap { alarm in
+            AlarmSchedule.expiry(of: alarm, at: now, busySince: busySince).map { (alarm, $0) }
+        }
         guard !expired.isEmpty else { return }
-        for alarm in expired {
-            finish(alarm.id, at: now)
+        for (alarm, moment) in expired {
+            // Dated when it lapsed, not now: another device may have changed the alarm since.
+            finish(alarm.id, at: max(moment, alarm.safeUpdatedAt))
         }
         save()
     }
@@ -224,6 +237,25 @@ public final class AlarmStore: ObservableObject {
         ))
     }
     
+    /// Saves what the user edited. Whether the alarm rang or was snoozed while the editor was open
+    /// is kept, unless its time changed.
+    public func saveEdits(_ edited: AlarmItem) {
+        var alarm = edited
+        alarm.isEnabled = true
+        guard let current = alarms.first(where: { $0.id == edited.id }) else {
+            // It went away in the meantime; saving brings it back as a regular alarm.
+            alarm.fireDate = nil
+            return addAlarm(alarm)
+        }
+        let sameTime = (edited.hour, edited.minute) == (current.hour, current.minute) && edited.repeatDays == current.repeatDays
+        alarm.isSnoozed = sameTime && current.isSnoozed
+        alarm.snoozeUntil = sameTime ? current.snoozeUntil : nil
+        alarm.snoozeCount = sameTime ? current.snoozeCount : 0
+        alarm.fireDate = sameTime ? current.fireDate : nil
+        alarm.lastTriggeredDate = current.lastTriggeredDate
+        updateAlarm(alarm)
+    }
+    
     public func updateAlarm(_ alarm: AlarmItem) {
         guard let index = alarms.firstIndex(where: { $0.id == alarm.id }) else { return }
         var alarm = alarm
@@ -245,14 +277,11 @@ public final class AlarmStore: ObservableObject {
     
     public func toggleAlarm(id: UUID) {
         guard var alarm = alarms.first(where: { $0.id == id }) else { return }
+        if alarm.isTimer { return deleteAlarm(id: id) }
         alarm.isEnabled.toggle()
         alarm.isSnoozed = false
         alarm.snoozeUntil = nil
         alarm.snoozeCount = 0
-        // A timer whose moment passed becomes a regular alarm for that time of day.
-        if alarm.isEnabled, let fireDate = alarm.fireDate, fireDate <= clock() {
-            alarm.fireDate = nil
-        }
         updateAlarm(alarm)
     }
     
@@ -311,10 +340,13 @@ public final class AlarmStore: ObservableObject {
         }
         
         var merged = alarms.filter { !isDeleted($0) }
-        for change in changes where !isDeleted(change) {
+        for var change in changes where !isDeleted(change) {
             if let index = merged.firstIndex(where: { $0.id == change.id }) {
-                if change.safeUpdatedAt > merged[index].safeUpdatedAt { merged[index] = change }
+                if change.safeUpdatedAt > merged[index].safeUpdatedAt {
+                    merged[index] = change.adoptingNewerSettings(from: merged[index])
+                }
             } else {
+                change.lacksNewerSettings = false
                 merged.append(change)
             }
         }
@@ -356,6 +388,8 @@ public final class AlarmStore: ObservableObject {
             save()
         case .firstLaunch:
             alarms = Self.starterAlarms
+            // They start with the next occurrence, however close today's is.
+            for index in alarms.indices { alarms[index].lastTriggeredDate = clock() }
             save()
         case .unreadable:
             // Leave the file alone; it is only replaced once the user changes something.

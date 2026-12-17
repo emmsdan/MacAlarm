@@ -4,11 +4,13 @@ import Foundation
 enum SyncEnvironment {
     static let values: [String: String] = {
         var values = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("REDIS_") }
-        for url in envFiles {
-            guard let content = try? String(contentsOf: url, encoding: .utf8) else { continue }
-            // The first place that defines a key wins.
-            values.merge(parse(content)) { existing, _ in existing }
-        }
+        // Only the first file with Redis settings counts: mixing files could send one server's
+        // password, or the alarms, to another.
+        let file = envFiles.lazy
+            .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+            .map(parse)
+            .first { !$0.isEmpty }
+        values.merge(file ?? [:]) { environment, _ in environment }
         return values
     }()
     

@@ -4,10 +4,14 @@ import SwiftUI
 struct FullScreenAlarmView: View {
     let alarm: AlarmItem
     private let store = AlarmStore.shared
+    /// Off at first: whoever was typing in another app must not stop the alarm without seeing it.
+    @State private var acceptsKeys = false
     
     var body: some View {
         VStack(spacing: 0) {
             Spacer()
+            Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide).locale(.app)))
+                .font(.system(size: 24, weight: .medium))
             RingingClock(size: 168)
             Text(alarm.title)
                 .font(.system(size: 44, weight: .bold))
@@ -39,6 +43,10 @@ struct FullScreenAlarmView: View {
             .ignoresSafeArea()
         }
         .environment(\.colorScheme, .dark)
+        .task {
+            try? await Task.sleep(for: .seconds(2))
+            acceptsKeys = true
+        }
     }
     
     private var controls: some View {
@@ -47,7 +55,7 @@ struct FullScreenAlarmView: View {
             case .instantClick:
                 Button("Stop", action: store.dismissCurrentlyRinging)
                     .buttonStyle(AlarmButtonStyle(isPrimary: true))
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(acceptsKeys ? .defaultAction : nil)
             case .holdToDismiss:
                 HoldToStopButton(onComplete: store.dismissCurrentlyRinging)
             case .mathChallenge:
@@ -56,7 +64,7 @@ struct FullScreenAlarmView: View {
             if alarm.snoozeEnabled {
                 Button("Snooze for \(alarm.snoozeMinutes) min", action: store.snoozeCurrentlyRinging)
                     .buttonStyle(AlarmButtonStyle(isPrimary: false))
-                    .keyboardShortcut(.space, modifiers: [])
+                    .keyboardShortcut(acceptsKeys ? KeyboardShortcut(.space, modifiers: []) : nil)
                     .help("Space")
             }
         }

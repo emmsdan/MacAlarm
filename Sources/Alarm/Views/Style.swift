@@ -48,7 +48,7 @@ extension View {
 enum Countdown {
     /// "in 7 h 12 min"; rounds up, so it never says 0 while there is time left.
     static func text(until date: Date, from now: Date = Date()) -> String {
-        let minutes = Int((date.timeIntervalSince(now) / 60).rounded(.up))
+        let minutes = Int(min(date.timeIntervalSince(now) / 60, 1e9).rounded(.up))
         if minutes < 1 { return "now" }
         let (days, hours, rest) = (minutes / 1440, minutes % 1440 / 60, minutes % 60)
         let parts = days > 0
