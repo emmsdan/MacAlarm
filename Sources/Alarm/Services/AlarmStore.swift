@@ -102,7 +102,7 @@ public final class AlarmStore: ObservableObject {
     /// Time spent asleep isn't time spent ringing, so it doesn't extend how late alarms may be.
     func macDidWake() {
         if let busy = busySince, let asleep = asleepSince {
-            busySince = busy.addingTimeInterval(max(0, clock().timeIntervalSince(asleep)))
+            busySince = busy.addingTimeInterval(max(0, clock().timeIntervalSince(max(asleep, busy))))
         }
         asleepSince = nil
         checkAlarms()

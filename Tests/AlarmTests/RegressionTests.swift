@@ -166,4 +166,18 @@ struct RegressionTests {
         #expect(bench.presenter.started == ["W"])
         #expect(bench.store.alarms.count == 1)
     }
+
+    @Test func ringingJustBeforeTheWakeNoticeKeepsTheQueue() {
+        let bench = Bench(at: date(1, 23, 0))
+        for minute in [30, 45] {
+            bench.store.addAlarm(AlarmItem(title: "\(minute)", hour: 7, minute: minute))
+        }
+        bench.store.macWillSleep()
+        bench.advance(to: date(2, 7, 40))
+        bench.now = date(2, 7, 40, 1)
+        bench.store.macDidWake()
+        bench.now = date(2, 8, 20)
+        bench.store.dismissCurrentlyRinging()
+        #expect(bench.presenter.started == ["30", "45"])
+    }
 }
